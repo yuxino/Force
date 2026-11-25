@@ -85,8 +85,33 @@ impl ForceView {
                                 .child(field_label("日期"))
                                 .child(
                                     div()
-                                        .debug_selector(|| "moment-date".into())
-                                        .child(field(&self.moments.date)),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "moment-date".into())
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(field(&self.moments.date)),
+                                        )
+                                        .child(
+                                            crate::date_picker::trigger(
+                                                "moment-date-picker",
+                                                "moment-date-picker",
+                                                cx,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, window, cx| {
+                                                    let input = this.moments.date.clone();
+                                                    this.date_picker.update(cx, |picker, cx| {
+                                                        picker.open_for(
+                                                            input, "日期", !day_only, window, cx,
+                                                        )
+                                                    });
+                                                }),
+                                            ),
+                                        ),
                                 ),
                         )
                         .when(!day_only, |row| {
@@ -223,7 +248,7 @@ impl ForceView {
                 if event.position.y < px(68.) {
                     return;
                 }
-                if !this.time_picker.read(cx).is_open() {
+                if !this.time_picker.read(cx).is_open() && !this.date_picker.read(cx).is_open() {
                     this.suspend_moment(window, cx);
                 }
             }))

@@ -324,6 +324,8 @@ impl ForceView {
             || self.compact
             || self.storage_failed
             || self.life.load_failed
+            || self.date_picker.read(cx).is_open()
+            || self.time_picker.read(cx).is_open()
         {
             return;
         }

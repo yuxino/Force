@@ -58,6 +58,7 @@ impl ForceView {
                         return;
                     }
                     if !this.time_picker.read(cx).is_open()
+                        && !this.date_picker.read(cx).is_open()
                         && !this.record_editor.picker.read(cx).is_open()
                     {
                         this.suspend_record_editor(window, cx);
@@ -80,25 +81,56 @@ impl ForceView {
                 })
                 .child(
                     editor_dialog::fields("record-editor-scroll", &self.record_editor.scroll)
-                        .child(record_field("活动").child(if no_activities {
-                            outlined_button("record-editor-add-activity")
-                                .debug_selector(|| "record-editor-add-activity".into())
-                                .h(px(40.))
-                                .w_full()
-                                .child(control_label("添加活动", INK))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_tag_settings(window, cx)
-                                }))
-                                .into_any_element()
-                        } else {
+                        .child({
+                            let recent = if creating && !no_activities {
+                                self.recent_focus_tags(3)
+                            } else {
+                                Vec::new()
+                            };
                             div()
-                                .debug_selector(|| "record-editor-activity".into())
                                 .w_full()
-                                .h(px(40.))
                                 .flex_shrink_0()
-                                .child(self.record_editor.picker.clone())
-                                .into_any_element()
-                        }))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.))
+                                        .child(field_label("活动"))
+                                        .when_some(
+                                            crate::tag_picker::recent_chips_row(
+                                                "record-recent-tag",
+                                                &recent,
+                                                self.record_editor.activity,
+                                                cx,
+                                                ForceView::select_record_activity,
+                                            ),
+                                            |header, row| header.child(row),
+                                        ),
+                                )
+                                .child(if no_activities {
+                                    outlined_button("record-editor-add-activity")
+                                        .debug_selector(|| "record-editor-add-activity".into())
+                                        .h(px(40.))
+                                        .w_full()
+                                        .child(control_label("添加活动", INK))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_tag_settings(window, cx)
+                                        }))
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .debug_selector(|| "record-editor-activity".into())
+                                        .w_full()
+                                        .h(px(40.))
+                                        .flex_shrink_0()
+                                        .child(self.record_editor.picker.clone())
+                                        .into_any_element()
+                                })
+                        })
                         .child(
                             record_field("说明（可选）").child(
                                 div()
@@ -191,11 +223,12 @@ impl ForceView {
                 ]
                 .into_iter()
                 .map(|(kind, label, date, time)| {
+                    let date_target = date.clone();
                     let target = time.clone();
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(6.))
                         .child(field_label(label).w(px(32.)).flex_shrink_0())
                         .child(
                             div()
@@ -205,6 +238,37 @@ impl ForceView {
                                 .flex_1()
                                 .min_w_0()
                                 .child(field(&date)),
+                        )
+                        .child(
+                            crate::date_picker::trigger(
+                                (
+                                    if kind == "start" {
+                                        "record-start-date-picker"
+                                    } else {
+                                        "record-end-date-picker"
+                                    },
+                                    key,
+                                ),
+                                format!("record-editor-{kind}-date-picker-{index}"),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.date_picker.update(cx, |picker, cx| {
+                                        picker.open_for(
+                                            date_target.clone(),
+                                            if kind == "start" {
+                                                "开始日期"
+                                            } else {
+                                                "结束日期"
+                                            },
+                                            false,
+                                            window,
+                                            cx,
+                                        )
+                                    });
+                                },
+                            )),
                         )
                         .child(
                             div()

@@ -26,7 +26,7 @@ impl ForceView {
             .on_action(
                 cx.listener(|this, action: &gpui_component::input::Enter, window, cx| {
                     if action.secondary {
-                        this.save_task_dialog(window, cx);
+                        this.start_task_dialog(window, cx);
                     }
                     cx.stop_propagation();
                 }),
@@ -76,25 +76,54 @@ impl ForceView {
             .child(self.creation_tabs(crate::creation::CreationKind::Task, cx))
             .child(
                 editor_dialog::fields("task-editor-fields", &self.task_editor.scroll)
-                    .child(task_field("活动").child(if no_activities {
-                        outlined_button("task-dialog-add-activity")
-                            .debug_selector(|| "task-dialog-add-activity".into())
-                            .h(px(40.))
-                            .w_full()
-                            .child(control_label("添加活动", INK))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.open_tag_settings(window, cx)
-                                }),
-                            )
-                            .into_any_element()
-                    } else {
+                    .child({
+                        let recent = if !no_activities {
+                            self.recent_focus_tags(3)
+                        } else {
+                            Vec::new()
+                        };
                         div()
-                            .h(px(40.))
                             .w_full()
-                            .child(self.task_editor.tag_picker.clone())
-                            .into_any_element()
-                    }))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .child(field_label("活动"))
+                                    .when_some(
+                                        crate::tag_picker::recent_chips_row(
+                                            "task-recent-tag",
+                                            &recent,
+                                            self.task_editor.selected_tag,
+                                            cx,
+                                            ForceView::select_task_dialog_tag,
+                                        ),
+                                        |header, row| header.child(row),
+                                    ),
+                            )
+                            .child(if no_activities {
+                                outlined_button("task-dialog-add-activity")
+                                    .debug_selector(|| "task-dialog-add-activity".into())
+                                    .h(px(40.))
+                                    .w_full()
+                                    .child(control_label("添加活动", INK))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_tag_settings(window, cx)
+                                    }))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .h(px(40.))
+                                    .w_full()
+                                    .child(self.task_editor.tag_picker.clone())
+                                    .into_any_element()
+                            })
+                    })
                     .child(
                         task_field("说明（可选）")
                             .child(
@@ -276,9 +305,13 @@ impl ForceView {
                         .debug_selector(|| "start-task-dialog".into())
                         .h(px(36.))
                         .tooltip(if switching {
-                            "暂停当前计时或结束当前休息，再开始新任务；已计时间保留"
+                            crate::view::shortcut(
+                                "暂停当前计时或结束当前休息，再开始新任务；已计时间保留",
+                                "Enter",
+                                "Enter",
+                            )
                         } else {
-                            "保存新任务并开始本次计时"
+                            crate::view::shortcut("保存新任务并开始本次计时", "Enter", "Enter")
                         })
                         .on_click(
                             cx.listener(|this, _, window, cx| this.start_task_dialog(window, cx)),

@@ -400,6 +400,7 @@ impl ForceView {
             || !self.moments.active
             || self.storage_failed
             || self.compact
+            || self.date_picker.read(cx).is_open()
             || self.time_picker.read(cx).is_open()
         {
             return false;

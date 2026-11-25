@@ -64,6 +64,7 @@ impl ForceView {
                     .gap(px(16.))
                     .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                         if !this.time_picker.read(cx).is_open()
+                            && !this.date_picker.read(cx).is_open()
                             && !this.completion_editor.picker.read(cx).is_open()
                         {
                             this.suspend_completion_editor(window, cx);
@@ -141,7 +142,7 @@ impl ForceView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(10.))
+                                            .gap(px(6.))
                                             .child(
                                                 div()
                                                     .debug_selector(|| {
@@ -150,6 +151,26 @@ impl ForceView {
                                                     .flex_1()
                                                     .min_w_0()
                                                     .child(field(&self.completion_editor.date)),
+                                            )
+                                            .child(
+                                                crate::date_picker::trigger(
+                                                    "completion-date-picker",
+                                                    "completion-date-picker",
+                                                    cx,
+                                                )
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    let target =
+                                                        this.completion_editor.date.clone();
+                                                    this.date_picker.update(cx, |picker, cx| {
+                                                        picker.open_for(
+                                                            target,
+                                                            "完成日期",
+                                                            false,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    });
+                                                })),
                                             )
                                             .child(
                                                 div()
@@ -161,54 +182,19 @@ impl ForceView {
                                                     .child(field(&self.completion_editor.time)),
                                             )
                                             .child(
-                                                button("completion-time-picker")
-                                                    .debug_selector(|| {
-                                                        "completion-time-picker".into()
-                                                    })
-                                                    .custom(crate::view::quiet_variant(cx))
-                                                    .size(px(32.))
-                                                    .tooltip("用表盘选择完成时间")
-                                                    .child(
-                                                        div()
-                                                            .relative()
-                                                            .size(px(16.))
-                                                            .rounded_full()
-                                                            .border_1()
-                                                            .border_color(rgb(MUTED))
-                                                            .child(
-                                                                div()
-                                                                    .absolute()
-                                                                    .left(px(7.))
-                                                                    .top(px(3.))
-                                                                    .w(px(1.))
-                                                                    .h(px(5.))
-                                                                    .bg(rgb(MUTED)),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .absolute()
-                                                                    .left(px(7.))
-                                                                    .top(px(7.))
-                                                                    .w(px(4.))
-                                                                    .h(px(1.))
-                                                                    .bg(rgb(MUTED)),
-                                                            ),
-                                                    )
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            let target =
-                                                                this.completion_editor.time.clone();
-                                                            this.time_picker.update(
-                                                                cx,
-                                                                |picker, cx| {
-                                                                    picker.open_for(
-                                                                        target, "完成", false,
-                                                                        window, cx,
-                                                                    )
-                                                                },
-                                                            );
-                                                        },
-                                                    )),
+                                                crate::time_picker::trigger(
+                                                    "completion-time-picker",
+                                                    cx,
+                                                )
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    let target =
+                                                        this.completion_editor.time.clone();
+                                                    this.time_picker.update(cx, |picker, cx| {
+                                                        picker.open_for(
+                                                            target, "完成", false, window, cx,
+                                                        )
+                                                    });
+                                                })),
                                             ),
                                     ),
                             )
@@ -241,32 +227,6 @@ impl ForceView {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(
-                                        primary_button("save-completion-editor")
-                                            .debug_selector(|| "save-completion-editor".into())
-                                            .h(px(36.))
-                                            .px(px(18.))
-                                            .unavailable(self.storage_failed)
-                                            .child(control_label("保存", PAPER))
-                                            .tooltip(crate::view::shortcut(
-                                                "保存", "Enter", "Enter",
-                                            ))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.save_completion_editor(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        button("cancel-completion-editor")
-                                            .debug_selector(|| "cancel-completion-editor".into())
-                                            .custom(crate::view::quiet_variant(cx))
-                                            .h(px(36.))
-                                            .px(px(12.))
-                                            .child(control_label("取消", MUTED))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.cancel_completion_editor(window, cx)
-                                            })),
-                                    )
-                                    .child(div().flex_1())
                                     .when_some(
                                         self.completion_editor.original.as_ref(),
                                         |actions, task| {
@@ -288,6 +248,32 @@ impl ForceView {
                                                     )),
                                             )
                                         },
+                                    )
+                                    .child(div().flex_1())
+                                    .child(
+                                        button("cancel-completion-editor")
+                                            .debug_selector(|| "cancel-completion-editor".into())
+                                            .custom(crate::view::quiet_variant(cx))
+                                            .h(px(36.))
+                                            .px(px(12.))
+                                            .child(control_label("取消", MUTED))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.cancel_completion_editor(window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        primary_button("save-completion-editor")
+                                            .debug_selector(|| "save-completion-editor".into())
+                                            .h(px(36.))
+                                            .px(px(18.))
+                                            .unavailable(self.storage_failed)
+                                            .child(control_label("保存", PAPER))
+                                            .tooltip(crate::view::shortcut(
+                                                "保存", "Enter", "Enter",
+                                            ))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.save_completion_editor(window, cx);
+                                            })),
                                     ),
                             ),
                     ),

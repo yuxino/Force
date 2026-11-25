@@ -261,7 +261,43 @@ impl ForceView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(field_label("活动"))
+                    .child({
+                        let recent = if !no_focus_tags && self.selected_task.is_none() {
+                            self.recent_focus_tags(3)
+                        } else {
+                            Vec::new()
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(field_label("活动"))
+                            .when_some(
+                                crate::tag_picker::recent_chips_row(
+                                    "focus-recent-tag",
+                                    &recent,
+                                    self.selected_tag,
+                                    cx,
+                                    |this, id, window, cx| {
+                                        if this
+                                            .tags
+                                            .iter()
+                                            .any(|tag| tag.id == id && tag.kind == TagKind::Focus)
+                                        {
+                                            this.selected_tag = id;
+                                            if this.task_input.read(cx).value().trim().is_empty() {
+                                                this.task_input.update(cx, |input, cx| {
+                                                    input.focus(window, cx)
+                                                });
+                                            }
+                                            cx.notify();
+                                        }
+                                    },
+                                ),
+                                |header, row| header.child(row),
+                            )
+                    })
                     .when(no_focus_tags, |body| {
                         body.child(
                             div()

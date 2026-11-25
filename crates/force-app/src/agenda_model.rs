@@ -220,20 +220,13 @@ impl AgendaState {
                 }
             }),
         );
-        subscriptions.push(cx.subscribe(&tag_picker, |this, _, event: &TagPicked, cx| {
-            if this.page == Page::Agenda
-                && this.agenda.editing
-                && this.agenda.editor_visible
-                && !this.compact
-                && !this.storage_failed
-                && this.agenda_activity_editable()
-                && this.agenda_activity_allowed(event.0)
-            {
-                this.agenda.draft_tag = event.0;
-                this.agenda.error = None;
-                cx.notify();
-            }
-        }));
+        subscriptions.push(cx.subscribe_in(
+            &tag_picker,
+            window,
+            |this, _, event: &TagPicked, window, cx| {
+                this.select_agenda_tag(event.0, window, cx);
+            },
+        ));
         let date = Local::now().date_naive();
         Self {
             date,
@@ -1166,8 +1159,39 @@ impl ForceView {
         }
     }
 
+    pub(crate) fn select_agenda_tag(
+        &mut self,
+        tag_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page == Page::Agenda
+            && self.agenda.editing
+            && self.agenda.editor_visible
+            && !self.compact
+            && !self.storage_failed
+            && self.agenda_activity_editable()
+            && self.agenda_activity_allowed(tag_id)
+        {
+            self.agenda.draft_tag = tag_id;
+            self.agenda.error = None;
+            if self.agenda.draft_task.is_none()
+                && self.agenda.title_input.read(cx).value().trim().is_empty()
+            {
+                self.agenda
+                    .title_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            cx.notify();
+        }
+    }
+
     pub(crate) fn save_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.agenda.editing || self.storage_failed {
+        if !self.agenda.editing
+            || self.storage_failed
+            || self.date_picker.read(cx).is_open()
+            || self.time_picker.read(cx).is_open()
+        {
             return;
         }
         if let Some(error) = self.agenda_draft_error(cx) {

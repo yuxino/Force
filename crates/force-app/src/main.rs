@@ -15,6 +15,7 @@ mod completion_editor_model;
 mod completion_editor_view;
 mod control_style;
 mod creation;
+mod date_picker;
 mod editor_dialog;
 mod floating_view;
 mod focus_view;
@@ -47,6 +48,8 @@ mod analysis_ui_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod completion_editor_ui_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
+mod form_interaction_ui_tests;
+#[cfg(all(test, feature = "ui-test-support"))]
 mod headless_ui_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod life_ui_tests;
@@ -73,6 +76,10 @@ actions!(
         NewTask,
         NewMoment,
         SaveMoment,
+        CreateTaskTab,
+        CreatePlanTab,
+        CreateRecordTab,
+        CreateMomentTab,
         ToggleCompact,
         PrimaryAction,
         FinishSegment,
@@ -229,6 +236,10 @@ fn main() -> anyhow::Result<()> {
             KeyBinding::new("secondary-n", NewTask, None),
             KeyBinding::new("secondary-shift-n", NewMoment, None),
             KeyBinding::new("secondary-enter", SaveMoment, None),
+            KeyBinding::new("secondary-1", CreateTaskTab, Some("Force")),
+            KeyBinding::new("secondary-2", CreatePlanTab, Some("Force")),
+            KeyBinding::new("secondary-3", CreateRecordTab, Some("Force")),
+            KeyBinding::new("secondary-4", CreateMomentTab, Some("Force")),
             KeyBinding::new("secondary-p", PrimaryAction, None),
             KeyBinding::new("secondary-shift-p", FinishSegment, None),
             KeyBinding::new("secondary-,", ShowSettings, None),
@@ -363,8 +374,13 @@ fn main() -> anyhow::Result<()> {
                 });
                 cx.on_action(move |_: &SaveMoment, cx| {
                     with_force(handle, cx, |this, window, cx| {
+                        if this.date_picker.read(cx).is_open()
+                            || this.time_picker.read(cx).is_open()
+                        {
+                            return;
+                        }
                         if this.task_editor.visible {
-                            this.save_task_dialog(window, cx);
+                            this.start_task_dialog(window, cx);
                         } else if this.completion_editor.visible {
                             this.save_completion_editor(window, cx);
                         } else if this.record_editor.visible {
@@ -376,6 +392,26 @@ fn main() -> anyhow::Result<()> {
                         } else {
                             this.save_moment(window, cx);
                         }
+                    })
+                });
+                cx.on_action(move |_: &CreateTaskTab, cx| {
+                    with_force(handle, cx, |this, window, cx| {
+                        this.switch_creation_shortcut(creation::CreationKind::Task, window, cx);
+                    })
+                });
+                cx.on_action(move |_: &CreatePlanTab, cx| {
+                    with_force(handle, cx, |this, window, cx| {
+                        this.switch_creation_shortcut(creation::CreationKind::Plan, window, cx);
+                    })
+                });
+                cx.on_action(move |_: &CreateRecordTab, cx| {
+                    with_force(handle, cx, |this, window, cx| {
+                        this.switch_creation_shortcut(creation::CreationKind::Record, window, cx);
+                    })
+                });
+                cx.on_action(move |_: &CreateMomentTab, cx| {
+                    with_force(handle, cx, |this, window, cx| {
+                        this.switch_creation_shortcut(creation::CreationKind::Moment, window, cx);
                     })
                 });
                 cx.on_action(move |_: &NewTask, cx| {

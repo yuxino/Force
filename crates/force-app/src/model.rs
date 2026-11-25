@@ -71,6 +71,7 @@ pub(crate) struct ForceView {
     pub(crate) life: crate::life_model::LifeState,
     pub(crate) classification: crate::classification_model::ClassificationState,
     pub(crate) time_picker: Entity<crate::time_picker::TimePicker>,
+    pub(crate) date_picker: Entity<crate::date_picker::DatePicker>,
     pub(crate) agenda: crate::agenda_model::AgendaState,
     pub(crate) moments: crate::moment_model::MomentState,
     pub(crate) task_editor: crate::task_editor_model::TaskDialogState,
@@ -325,6 +326,8 @@ impl ForceView {
         let classification = crate::classification_model::ClassificationState::new(window, cx);
         let life = crate::life_model::LifeState::new(window, cx);
         let time_picker = cx.new(crate::time_picker::TimePicker::new);
+        let date_picker = cx.new(crate::date_picker::DatePicker::new);
+        let date_picker_subscription = cx.observe(&date_picker, |_, _, cx| cx.notify());
         let panel_scroll: [gpui::ScrollHandle; 4] = std::array::from_fn(|_| Default::default());
         let tag_form_anchor = gpui::ScrollAnchor::for_handle(panel_scroll[2].clone());
         let mut view = Self {
@@ -342,6 +345,7 @@ impl ForceView {
             life,
             classification,
             time_picker,
+            date_picker,
             storage_failed: false,
             tags: Vec::new(),
             tasks: Vec::new(),
@@ -423,6 +427,7 @@ impl ForceView {
                 duration_subscription,
                 search_subscription,
                 tag_picker_subscription,
+                date_picker_subscription,
                 activity_focus_subscription,
                 activity_blur_subscription,
                 activity_activation_subscription,
@@ -802,6 +807,53 @@ impl ForceView {
                 false
             }
         }
+    }
+
+    pub(crate) fn recent_focus_tags(&self, limit: usize) -> Vec<FocusTagOption> {
+        let mut ranked: Vec<(i64, i64)> = Vec::new();
+        for session in &self.active {
+            if session.tag_kind == TagKind::Focus {
+                ranked.push((session.started_at, session.tag_id));
+            }
+        }
+        for session in &self.history {
+            if session.tag_kind == TagKind::Focus {
+                ranked.push((
+                    session.finished_at.unwrap_or(session.started_at),
+                    session.tag_id,
+                ));
+            }
+        }
+        for task in &self.tasks {
+            ranked.push((task.created_at, task.tag_id));
+        }
+        for plan in &self.agenda.plans {
+            if let Some(task) = self.tasks.iter().find(|task| task.id == plan.task_id) {
+                ranked.push((task.created_at, task.tag_id));
+            }
+        }
+        ranked.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+        let mut result = Vec::new();
+        for (_, tag_id) in ranked {
+            if result.len() >= limit {
+                break;
+            }
+            if result.iter().any(|item: &FocusTagOption| item.id == tag_id) {
+                continue;
+            }
+            if let Some(tag) = self
+                .tags
+                .iter()
+                .find(|tag| tag.id == tag_id && tag.kind == TagKind::Focus)
+            {
+                result.push(FocusTagOption {
+                    id: tag.id,
+                    name: tag.name.clone(),
+                    color: self.display_tag_color(tag).map(str::to_owned),
+                });
+            }
+        }
+        result
     }
 
     pub(crate) fn selected_activity_name(&self) -> Option<&str> {
@@ -1390,7 +1442,9 @@ impl ForceView {
                 });
             }
         }
-        if self.time_picker.read(cx).is_open() {
+        if self.date_picker.read(cx).is_open() {
+            self.date_picker.focus_handle(cx).focus(window);
+        } else if self.time_picker.read(cx).is_open() {
             self.time_picker.focus_handle(cx).focus(window);
         } else if self.task_editor.visible {
             self.focus_task_dialog(window, cx);
@@ -1423,6 +1477,8 @@ impl ForceView {
             .picker
             .update(cx, |picker, cx| picker.dismiss(window, false, cx));
         self.time_picker
+            .update(cx, |picker, cx| picker.dismiss(window, cx));
+        self.date_picker
             .update(cx, |picker, cx| picker.dismiss(window, cx));
         self.agenda
             .tag_picker
@@ -2187,6 +2243,8 @@ impl ForceView {
         self.suspend_task_dialog(window, cx);
         self.time_picker
             .update(cx, |picker, cx| picker.dismiss(window, cx));
+        self.date_picker
+            .update(cx, |picker, cx| picker.dismiss(window, cx));
         self.suspend_moment(window, cx);
         self.suspend_record_editor(window, cx);
         self.suspend_completion_editor(window, cx);
@@ -2208,7 +2266,10 @@ impl ForceView {
         if self.compact {
             return;
         }
-        if self.time_picker.read(cx).is_open() {
+        if self.date_picker.read(cx).is_open() {
+            self.date_picker
+                .update(cx, |picker, cx| picker.dismiss(window, cx));
+        } else if self.time_picker.read(cx).is_open() {
             self.time_picker
                 .update(cx, |picker, cx| picker.dismiss(window, cx));
         } else if self.task_editor.visible && self.task_editor.tag_picker.read(cx).is_open() {

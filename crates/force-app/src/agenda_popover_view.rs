@@ -264,6 +264,7 @@ impl ForceView {
                 }
                 if !this.agenda.tag_picker.read(cx).is_open()
                     && !this.time_picker.read(cx).is_open()
+                    && !this.date_picker.read(cx).is_open()
                 {
                     this.suspend_agenda_popup(window, cx);
                 }
@@ -295,20 +296,48 @@ impl ForceView {
             .is_some_and(|task| task.completed_at.is_some());
         crate::editor_dialog::fields("agenda-editor-scroll", &self.agenda.editor_scroll)
             .debug_selector(|| "agenda-editor-fields".into())
-            .child(
-                editor_field(if completed_task {
+            .child({
+                let label = if completed_task {
                     "活动（任务已完成）"
                 } else {
                     "活动"
-                })
-                .flex_shrink_0()
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(40.))
-                        .child(self.agenda.tag_picker.clone()),
-                ),
-            )
+                };
+                let recent = if self.agenda.draft_task.is_none() && self.agenda_activity_editable()
+                {
+                    self.recent_focus_tags(3)
+                } else {
+                    Vec::new()
+                };
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(field_label(label))
+                            .when_some(
+                                crate::tag_picker::recent_chips_row(
+                                    "agenda-recent-tag",
+                                    &recent,
+                                    self.agenda.draft_tag,
+                                    cx,
+                                    ForceView::select_agenda_tag,
+                                ),
+                                |header, row| header.child(row),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(40.))
+                            .child(self.agenda.tag_picker.clone()),
+                    )
+            })
             .child(editor_field("安排名称").child(
                 div().debug_selector(|| "agenda-title-input".into()).child(
                     field(&self.agenda.title_input).disabled(self.agenda.draft_task.is_some()),
@@ -318,7 +347,24 @@ impl ForceView {
                 editor_field("日期").child(
                     div()
                         .debug_selector(|| "agenda-date-input".into())
-                        .child(field(&self.agenda.date_input)),
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(div().flex_1().min_w_0().child(field(&self.agenda.date_input)))
+                        .child(
+                            crate::date_picker::trigger(
+                                "agenda-date-picker",
+                                "agenda-date-picker",
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let input = this.agenda.date_input.clone();
+                                this.date_picker.update(cx, |picker, cx| {
+                                    picker.open_for(input, "安排日期", true, window, cx)
+                                });
+                            })),
+                        ),
                 ),
             )
             .child(
@@ -356,29 +402,112 @@ impl ForceView {
                         ),
                     )
                     .child(
-                        editor_field("结束时间").flex_1().min_w_0().child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "agenda-end-input".into())
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(field(&self.agenda.end_input)),
-                                )
-                                .child(
-                                    crate::time_picker::trigger("agenda-end-picker", cx).on_click(
-                                        cx.listener(|this, _, window, cx| {
-                                            let input = this.agenda.end_input.clone();
-                                            this.time_picker.update(cx, |picker, cx| {
-                                                picker.open_for(input, "结束时间", true, window, cx)
-                                            });
-                                        }),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(4.))
+                                    .child(field_label("结束时间"))
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "agenda-duration-shortcuts".into())
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(2.))
+                                            .children(
+                                                [(30_u16, "+30分"), (60, "+1时"), (120, "+2时")]
+                                                    .into_iter()
+                                                    .map(|(minutes, label)| {
+                                                        let id = SharedString::from(format!(
+                                                            "agenda-duration-{minutes}"
+                                                        ));
+                                                        let selector = id.clone();
+                                                        button(id)
+                                                            .debug_selector(move || {
+                                                                selector.clone().into()
+                                                            })
+                                                            .custom(crate::view::quiet_variant(cx))
+                                                            .h(px(20.))
+                                                            .px(px(5.))
+                                                            .tooltip(format!(
+                                                                "从开始时间顺延 {minutes} 分钟"
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(11.))
+                                                                    .text_color(rgb(MUTED))
+                                                                    .child(label),
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, window, cx| {
+                                                                    let start_text = this
+                                                                        .agenda
+                                                                        .start_input
+                                                                        .read(cx)
+                                                                        .value();
+                                                                    let Some(start) =
+                                                                        crate::time_picker::parse_time(
+                                                                            start_text.as_ref(),
+                                                                            false,
+                                                                        )
+                                                                    else {
+                                                                        return;
+                                                                    };
+                                                                    let end =
+                                                                        (start + minutes).min(1440);
+                                                                    let formatted = format!(
+                                                                        "{:02}:{:02}",
+                                                                        end / 60,
+                                                                        end % 60
+                                                                    );
+                                                                    this.agenda.end_input.update(
+                                                                        cx,
+                                                                        |input, cx| {
+                                                                            input.set_value(
+                                                                                formatted, window,
+                                                                                cx,
+                                                                            )
+                                                                        },
+                                                                    );
+                                                                    this.agenda.error = None;
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                    }),
+                                            ),
                                     ),
-                                ),
-                        ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "agenda-end-input".into())
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(field(&self.agenda.end_input)),
+                                    )
+                                    .child(
+                                        crate::time_picker::trigger("agenda-end-picker", cx)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                let input = this.agenda.end_input.clone();
+                                                this.time_picker.update(cx, |picker, cx| {
+                                                    picker.open_for(
+                                                        input, "结束时间", true, window, cx,
+                                                    )
+                                                });
+                                            })),
+                                    ),
+                            ),
                     ),
             )
             .child(

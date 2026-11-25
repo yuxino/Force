@@ -59,20 +59,13 @@ impl TaskDialogState {
                 },
             ));
         }
-        subscriptions.push(cx.subscribe(&tag_picker, |this, _, event: &TagPicked, cx| {
-            if this.task_editor.visible
-                && !this.compact
-                && !this.storage_failed
-                && this
-                    .tags
-                    .iter()
-                    .any(|tag| tag.id == event.0 && tag.kind == TagKind::Focus)
-            {
-                this.task_editor.selected_tag = event.0;
-                this.task_editor.error = None;
-                cx.notify();
-            }
-        }));
+        subscriptions.push(cx.subscribe_in(
+            &tag_picker,
+            window,
+            |this, _, event: &TagPicked, window, cx| {
+                this.select_task_dialog_tag(event.0, window, cx);
+            },
+        ));
         Self {
             focus: cx.focus_handle().tab_stop(false),
             visible: false,
@@ -140,6 +133,38 @@ impl ForceView {
         self.show_manager(window, cx);
         self.focus_task_dialog(window, cx);
         cx.notify();
+    }
+
+    pub(crate) fn select_task_dialog_tag(
+        &mut self,
+        tag_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.task_editor.visible
+            && !self.compact
+            && !self.storage_failed
+            && self
+                .tags
+                .iter()
+                .any(|tag| tag.id == tag_id && tag.kind == TagKind::Focus)
+        {
+            self.task_editor.selected_tag = tag_id;
+            self.task_editor.error = None;
+            if self
+                .task_editor
+                .title_input
+                .read(cx)
+                .value()
+                .trim()
+                .is_empty()
+            {
+                self.task_editor
+                    .title_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            cx.notify();
+        }
     }
 
     pub(crate) fn focus_task_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {

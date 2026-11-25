@@ -382,6 +382,9 @@ impl Render for ForceView {
             .when(self.time_picker.read(cx).is_open(), |body| {
                 body.child(self.time_picker.clone())
             })
+            .when(self.date_picker.read(cx).is_open(), |body| {
+                body.child(self.date_picker.clone())
+            })
     }
 }
 

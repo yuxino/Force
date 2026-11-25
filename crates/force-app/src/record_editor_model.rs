@@ -145,18 +145,10 @@ impl RecordEditorState {
                 cx.notify();
             }
         });
-        let picker_subscription = cx.subscribe(&picker, |this, _, event: &TagPicked, cx| {
-            if this
-                .record_editor
-                .options
-                .iter()
-                .any(|option| option.id == event.0)
-            {
-                this.record_editor.activity = event.0;
-                this.record_editor.error = None;
-                cx.notify();
-            }
-        });
+        let picker_subscription =
+            cx.subscribe_in(&picker, window, |this, _, event: &TagPicked, window, cx| {
+                this.select_record_activity(event.0, window, cx);
+            });
         Self {
             visible: false,
             active: false,
@@ -197,6 +189,40 @@ impl RecordEditorState {
 }
 
 impl ForceView {
+    pub(crate) fn select_record_activity(
+        &mut self,
+        tag_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.record_editor.visible
+            && !self.compact
+            && !self.storage_failed
+            && self
+                .record_editor
+                .options
+                .iter()
+                .any(|option| option.id == tag_id)
+        {
+            self.record_editor.activity = tag_id;
+            self.record_editor.error = None;
+            if self.record_editor.original.is_none()
+                && self
+                    .record_editor
+                    .description
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .is_empty()
+            {
+                self.record_editor
+                    .description
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            cx.notify();
+        }
+    }
+
     pub(crate) fn begin_record_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.record_editor.active && self.record_editor.original.is_some() {
             if self.confirm_record_editor_switch(None, window, cx) {
@@ -528,6 +554,7 @@ impl ForceView {
             || !self.record_editor.active
             || self.compact
             || self.storage_failed
+            || self.date_picker.read(cx).is_open()
             || self.time_picker.read(cx).is_open()
             || self.record_editor.picker.read(cx).is_open()
         {

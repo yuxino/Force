@@ -349,6 +349,7 @@ impl ForceView {
         if !self.completion_editor.visible
             || !self.completion_editor.active
             || self.compact
+            || self.date_picker.read(cx).is_open()
             || self.time_picker.read(cx).is_open()
             || self.completion_editor.picker.read(cx).is_open()
         {

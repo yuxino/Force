@@ -56,6 +56,22 @@ impl ForceView {
         }
     }
 
+    pub(crate) fn switch_creation_shortcut(
+        &mut self,
+        kind: CreationKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.compact
+            || self.date_picker.read(cx).is_open()
+            || self.time_picker.read(cx).is_open()
+            || self.visible_creation().is_none()
+        {
+            return;
+        }
+        self.switch_creation(kind, window, cx);
+    }
+
     pub(crate) fn creation_tabs(&self, selected: CreationKind, cx: &mut Context<Self>) -> Div {
         div()
             .debug_selector(|| "creation-types".into())
@@ -73,25 +89,25 @@ impl ForceView {
                         CreationKind::Task,
                         "任务",
                         "creation-type-task",
-                        "保存待做任务，或开始计时",
+                        crate::view::shortcut("保存待做任务，或开始计时", "1", "1"),
                     ),
                     (
                         CreationKind::Plan,
                         "安排",
                         "creation-type-plan",
-                        "安排日期和时间，不计入实际时长",
+                        crate::view::shortcut("安排日期和时间，不计入实际时长", "2", "2"),
                     ),
                     (
                         CreationKind::Record,
                         "补记",
                         "creation-type-record",
-                        "补记已经做过的任务和时段",
+                        crate::view::shortcut("补记已经做过的任务和时段", "3", "3"),
                     ),
                     (
                         CreationKind::Moment,
                         "随手记",
                         "creation-type-moment",
-                        "记录一个时刻，不计入实际时长",
+                        crate::view::shortcut("记录一个时刻，不计入实际时长", "4", "4"),
                     ),
                 ]
                 .into_iter()

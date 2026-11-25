@@ -638,7 +638,32 @@ impl ForceView {
                                 } else {
                                     "上次发生日期"
                                 }))
-                                .child(field(&self.life.date)),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(
+                                            div().flex_1().min_w_0().child(field(&self.life.date)),
+                                        )
+                                        .child(
+                                            crate::date_picker::trigger(
+                                                "life-date-picker",
+                                                "life-date-picker",
+                                                cx,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
+                                                    let input = this.life.date.clone();
+                                                    this.date_picker.update(cx, |picker, cx| {
+                                                        picker.open_for(
+                                                            input, "日期", false, window, cx,
+                                                        )
+                                                    });
+                                                }),
+                                            ),
+                                        ),
+                                ),
                         )
                         .when(!check_in && !self.life.day_only, |row| {
                             row.child(
@@ -712,7 +737,7 @@ impl ForceView {
                 this.cycle_life_focus(true, window, cx);
             }))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                if event.position.y >= px(68.) {
+                if event.position.y >= px(68.) && !this.date_picker.read(cx).is_open() {
                     this.suspend_life_editor(window, cx);
                 }
             }))

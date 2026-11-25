@@ -47,6 +47,8 @@ pub(crate) struct TimePicker {
     return_focus: Option<FocusHandle>,
     dial_bounds: Option<Bounds<Pixels>>,
     dragging: bool,
+    picked_hour_on_dial: bool,
+    scroll_remainder: f32,
     sound_enabled: bool,
     last_tick: Option<Instant>,
 }
@@ -68,6 +70,8 @@ impl TimePicker {
             return_focus: None,
             dial_bounds: None,
             dragging: false,
+            picked_hour_on_dial: false,
+            scroll_remainder: 0.,
             sound_enabled: false,
             last_tick: None,
         }
@@ -92,6 +96,8 @@ impl TimePicker {
         self.allow_midnight_end = allow_midnight_end;
         self.part = DialPart::Hour;
         self.dragging = false;
+        self.picked_hour_on_dial = false;
+        self.scroll_remainder = 0.;
         self.dial_bounds = None;
         self.last_tick = None;
         self.focus.focus(window);
@@ -106,6 +112,8 @@ impl TimePicker {
         let owned_focus = self.focus.contains_focused(window, cx);
         self.target = None;
         self.dragging = false;
+        self.picked_hour_on_dial = false;
+        self.scroll_remainder = 0.;
         self.dial_bounds = None;
         if let Some(focus) = self.return_focus.take().filter(|_| owned_focus) {
             focus.focus(window);
@@ -132,6 +140,8 @@ impl TimePicker {
     fn select_part(&mut self, part: DialPart, cx: &mut Context<Self>) {
         self.part = part;
         self.dragging = false;
+        self.picked_hour_on_dial = false;
+        self.scroll_remainder = 0.;
         cx.notify();
     }
 
@@ -165,10 +175,47 @@ impl TimePicker {
             return;
         };
         let value = match self.part {
-            DialPart::Hour => step * 60 + self.minute_of_day % 60,
+            DialPart::Hour => {
+                self.picked_hour_on_dial = true;
+                step * 60 + self.minute_of_day % 60
+            }
             DialPart::Minute => (self.minute_of_day / 60 % 24) * 60 + step,
         };
         self.set_minute(value, cx);
+    }
+
+    fn finish_dial_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging {
+            self.dragging = false;
+            if self.part == DialPart::Hour && std::mem::take(&mut self.picked_hour_on_dial) {
+                self.part = DialPart::Minute;
+                self.scroll_remainder = 0.;
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_scroll_wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        let delta_y = f32::from(event.delta.pixel_delta(px(24.)).y);
+        if delta_y.abs() < f32::EPSILON {
+            return;
+        }
+        self.scroll_remainder += delta_y;
+        let ticks = (self.scroll_remainder / 24.).trunc() as i32;
+        if ticks == 0 {
+            return;
+        }
+        self.scroll_remainder -= ticks as f32 * 24.;
+        let step = match self.part {
+            DialPart::Hour => 1,
+            DialPart::Minute if event.modifiers.shift => 1,
+            DialPart::Minute => 5,
+        };
+        self.adjust(ticks * step, cx);
+        cx.stop_propagation();
     }
 
     fn adjust(&mut self, delta: i32, cx: &mut Context<Self>) {
@@ -218,9 +265,14 @@ impl TimePicker {
         {
             return;
         }
+        let step = if self.part == DialPart::Minute && event.keystroke.modifiers.shift {
+            5
+        } else {
+            1
+        };
         match event.keystroke.key.as_str() {
-            "up" | "right" => self.adjust(1, cx),
-            "down" | "left" => self.adjust(-1, cx),
+            "up" | "right" => self.adjust(step, cx),
+            "down" | "left" => self.adjust(-step, cx),
             "escape" => self.dismiss(window, cx),
             "enter" if self.focus.is_focused(window) => self.confirm(window, cx),
             _ => return,
@@ -253,10 +305,14 @@ impl TimePicker {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     this.focus.focus(window);
                     this.dragging = true;
+                    this.picked_hour_on_dial = false;
                     this.select_point(event.position, cx);
                     cx.stop_propagation();
                 }),
             )
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                this.on_scroll_wheel(event, cx);
+            }))
             .child(
                 canvas(
                     move |bounds, _, cx| {
@@ -388,10 +444,10 @@ impl Render for TimePicker {
                 .child(single_line(value, 26.).w(px(36.)).text_color(rgb(INK)))
         };
         let hours = readout("time-picker-hour", hour, self.part == DialPart::Hour)
-            .tooltip("小时 · 方向键调整")
+            .tooltip("小时 · 方向键或滚轮调整")
             .on_click(cx.listener(|this, _, _, cx| this.select_part(DialPart::Hour, cx)));
         let minutes = readout("time-picker-minute", minute, self.part == DialPart::Minute)
-            .tooltip("分钟 · 方向键调整")
+            .tooltip("分钟 · 方向键或滚轮调整（Shift 步进 5 分）")
             .on_click(cx.listener(|this, _, _, cx| this.select_part(DialPart::Minute, cx)));
         let panel = div()
             .id("time-picker")
@@ -448,6 +504,9 @@ impl Render for TimePicker {
                     .items_center()
                     .justify_center()
                     .gap(px(6.))
+                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                        this.on_scroll_wheel(event, cx);
+                    }))
                     .child(hours)
                     .child(div().text_size(px(24.)).text_color(rgb(MUTED)).child(":"))
                     .child(minutes),
@@ -480,8 +539,8 @@ impl Render for TimePicker {
                     })
                     .when(!self.allow_midnight_end, |row| {
                         row.child(
-                            single_line("拖动指针或按方向键", 12.)
-                                .w(px(136.))
+                            single_line("拖动、滚轮或方向键调整", 12.)
+                                .w(px(148.))
                                 .text_color(rgb(MUTED)),
                         )
                     })
@@ -553,17 +612,17 @@ impl Render for TimePicker {
                     if event.dragging() {
                         this.select_point(event.position, cx);
                     } else {
-                        this.dragging = false;
+                        this.finish_dial_drag(cx);
                     }
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.dragging = false),
+                cx.listener(|this, _, _, cx| this.finish_dial_drag(cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.dragging = false),
+                cx.listener(|this, _, _, cx| this.finish_dial_drag(cx)),
             )
             .child(panel)
             .into_any_element()
@@ -606,7 +665,7 @@ pub(crate) fn trigger(id: &'static str, cx: &App) -> Button {
         )
 }
 
-fn parse_time(value: &str, allow_midnight_end: bool) -> Option<u16> {
+pub(crate) fn parse_time(value: &str, allow_midnight_end: bool) -> Option<u16> {
     let (hour, minute) = value.trim().split_once(':')?;
     if !(1..=2).contains(&hour.len())
         || minute.len() != 2
