@@ -317,6 +317,147 @@ fn saved_tasks_survive_days_and_restart_without_starting_a_timer() {
 }
 
 #[test]
+fn task_list_preserves_metadata_order_and_totals_across_many_tasks() {
+    let (_directory, mut store) = database();
+    assert!(store.tasks(0).unwrap().is_empty());
+    let tag = store.create_tag("Project", TagKind::Focus).unwrap();
+    let mut repeated = store.create_task("Multiple rounds", tag.id, 90).unwrap();
+    let mut paused = store.create_task("Paused round", tag.id, 90).unwrap();
+    let mut completed = store.create_task("Completed round", tag.id, 90).unwrap();
+    let deleted = store.create_task("Deleted unfinished", tag.id, 90).unwrap();
+    let deleted_completed = store.create_task("Deleted completed", tag.id, 90).unwrap();
+
+    // Exceed the history limit with timestamps opposed to ID order.
+    let mut expected = Vec::new();
+    let transaction = store.connection.transaction().unwrap();
+    for index in 0..640 {
+        let tag_id = if index % 2 == 0 { tag.id } else { 4 };
+        let mut task = insert_task(
+            &transaction,
+            &format!("Saved task {index}"),
+            tag_id,
+            1000 - index,
+        )
+        .unwrap();
+        if index % 3 == 0 {
+            task.completed_at = Some(2000 - index);
+            transaction
+                .execute(
+                    "UPDATE tasks SET completed_at = ?1 WHERE id = ?2",
+                    params![task.completed_at, task.id],
+                )
+                .unwrap();
+        }
+        if index % 7 == 0 {
+            transaction
+                .execute("UPDATE tasks SET deleted = 1 WHERE id = ?1", [task.id])
+                .unwrap();
+        } else {
+            expected.push(task);
+        }
+    }
+    transaction.commit().unwrap();
+
+    let first = store.start_task(repeated.id, 100, None).unwrap();
+    store.pause(first.id, 110).unwrap();
+    store.start_task(repeated.id, 130, None).unwrap();
+    store.finish(first.id, 150).unwrap();
+    let second = store.start_task(repeated.id, 160, None).unwrap();
+    store.finish(second.id, 190).unwrap();
+    repeated.session_count = 3;
+
+    let session = store.start_task(completed.id, 220, None).unwrap();
+    store.finish(session.id, 250).unwrap();
+    store.complete_task(completed.id, 260).unwrap();
+    completed.completed_at = Some(260);
+    completed.total_seconds = 30;
+    completed.session_count = 1;
+
+    for (task, start) in [(deleted, 270), (deleted_completed, 290)] {
+        let session = store.start_task(task.id, start, None).unwrap();
+        store.finish(session.id, start + 10).unwrap();
+        if start == 290 {
+            store.complete_task(task.id, start + 20).unwrap();
+        }
+        store.delete_task(task.id).unwrap();
+    }
+    let session = store.start_task(paused.id, 330, None).unwrap();
+    store.pause(session.id, 345).unwrap();
+    paused.total_seconds = 15;
+    paused.session_count = 1;
+    store.start_task(repeated.id, 400, None).unwrap();
+    // Standalone legacy sessions must not enter task aggregates.
+    let legacy = store.start("Standalone rest", 4, 410).unwrap();
+    store.finish(legacy.id, 420).unwrap();
+
+    expected.extend([repeated.clone(), paused, completed]);
+    store.rename_tag(tag.id, "Renamed project").unwrap();
+    store.delete_tag(tag.id).unwrap();
+    store.create_tag("Renamed project", TagKind::Rest).unwrap();
+    for task in &mut expected {
+        if task.tag_id == tag.id && task.completed_at.is_none() {
+            task.tag_name = "Renamed project".to_owned();
+        }
+    }
+    expected.sort_by_key(|task| (task.completed_at.is_some(), std::cmp::Reverse(task.id)));
+    for now in [390, 450, 500] {
+        let repeated = expected
+            .iter_mut()
+            .find(|task| task.id == repeated.id)
+            .unwrap();
+        repeated.total_seconds = 60 + (now - 400_i64).max(0);
+        assert_eq!(store.tasks(now).unwrap(), expected);
+    }
+}
+
+#[test]
+fn task_list_preserves_tag_kind_errors_and_rolls_back_failed_completion() {
+    let (_directory, mut store) = database();
+    let valid = store.create_task("Valid", 1, 100).unwrap();
+    let invalid = store.create_task("Invalid kind", 1, 100).unwrap();
+    store.start_task(valid.id, 100, None).unwrap();
+    let active = store.active_sessions().unwrap();
+    // Simulate a damaged snapshot only in this disposable test database.
+    store
+        .connection
+        .pragma_update(None, "ignore_check_constraints", true)
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE tasks SET tag_kind = 'invalid' WHERE id = ?1",
+            [invalid.id],
+        )
+        .unwrap();
+    store
+        .connection
+        .pragma_update(None, "ignore_check_constraints", false)
+        .unwrap();
+
+    assert!(matches!(
+        task_record(&store.connection, invalid.id),
+        Err(Error::InvalidData)
+    ));
+    assert!(matches!(store.tasks(120), Err(Error::InvalidData)));
+    assert!(store.connection.is_autocommit());
+    assert!(matches!(
+        store.complete_task(valid.id, 120),
+        Err(Error::InvalidData)
+    ));
+    assert_eq!(task_record(&store.connection, valid.id).unwrap(), valid);
+    assert_eq!(store.active_sessions().unwrap(), active);
+
+    store
+        .connection
+        .execute("UPDATE tasks SET deleted = 1 WHERE id = ?1", [invalid.id])
+        .unwrap();
+    let mut expected = valid;
+    expected.total_seconds = 20;
+    expected.session_count = 1;
+    assert_eq!(store.tasks(120).unwrap(), vec![expected]);
+}
+
+#[test]
 fn switching_focus_pauses_other_focus_and_reuses_the_same_paused_session() {
     let (_directory, mut store) = database();
     let a = store.create_task("A", 1, 100).unwrap();

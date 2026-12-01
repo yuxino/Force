@@ -583,14 +583,35 @@ fn end_session(transaction: &Transaction<'_>, session: &Session, now: i64) -> Re
 
 fn load_tasks(connection: &Connection, now: i64) -> Result<Vec<Task>> {
     let mut statement = connection.prepare(
-        "SELECT id FROM tasks WHERE deleted = 0 ORDER BY completed_at IS NOT NULL, id DESC",
+        "SELECT id, title, tag_id, tag_name, tag_kind, created_at, completed_at
+         FROM tasks WHERE deleted = 0 ORDER BY completed_at IS NOT NULL, id DESC",
     )?;
-    let ids = statement
-        .query_map([], |row| row.get::<_, i64>(0))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut tasks = ids
-        .into_iter()
-        .map(|id| task_record(connection, id))
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get::<_, String>(4)?,
+            row.get(5)?,
+            row.get(6)?,
+        ))
+    })?;
+    let mut tasks = rows
+        .map(|row| {
+            let (id, title, tag_id, tag_name, tag_kind, created_at, completed_at) = row?;
+            Ok(Task {
+                id,
+                title,
+                tag_id,
+                tag_name,
+                tag_kind: TagKind::parse(&tag_kind)?,
+                created_at,
+                completed_at,
+                total_seconds: 0,
+                session_count: 0,
+            })
+        })
         .collect::<Result<Vec<_>>>()?;
     let positions: HashMap<_, _> = tasks
         .iter()

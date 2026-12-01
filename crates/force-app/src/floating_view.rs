@@ -42,7 +42,8 @@ impl DockPresentation {
     }
 }
 
-struct TimerFace {
+#[derive(Clone, PartialEq)]
+pub(crate) struct TimerFace {
     title: String,
     title_help: String,
     status: String,
@@ -420,6 +421,10 @@ impl FloatingStrip {
 
     pub(crate) fn model_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let face = self.timer_face(cx);
+        if self.last_face.as_ref() == Some(&face) {
+            return;
+        }
+        self.last_face = Some(face.clone());
         let presentation = face.dock_presentation();
         let shape_changed = self.dock_presentation != Some(presentation);
         // Record intent before native callbacks can notify this model again.
@@ -1521,6 +1526,144 @@ mod tests {
             disclosure_reveal(0.4, 1., start, start + DISCLOSURE_DURATION * 2),
             1.
         );
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn unchanged_timer_face_does_not_forward_manager_notifications(cx: &mut gpui::TestAppContext) {
+        use crate::headless_ui_tests::ManagerHarness;
+        use gpui::AppContext as _;
+        use std::{cell::Cell, rc::Rc};
+
+        let mut manager = ManagerHarness::new(cx, 1040., 780.);
+        let model = manager.view.clone();
+        let handle = manager.handle;
+        let cat = manager
+            .cx
+            .update(|window, cx| cx.new(|cx| super::FloatingStrip::new(model, handle, window, cx)));
+        manager.view.update(&mut manager.cx, |_, cx| cx.notify());
+        manager.cx.run_until_parked();
+        let notifications = Rc::new(Cell::new(0));
+        let count = notifications.clone();
+        let _observe = manager
+            .cx
+            .cx
+            .update(|cx| cx.observe(&cat, move |_, _| count.set(count.get() + 1)));
+        for _ in 0..100 {
+            manager.view.update(&mut manager.cx, |view, cx| {
+                view.record_help_open = !view.record_help_open;
+                cx.notify();
+            });
+            manager.cx.run_until_parked();
+        }
+        assert_eq!(notifications.get(), 0);
+        manager.view.update_in(&mut manager.cx, |view, window, cx| {
+            view.task_input.update(cx, |input, cx| {
+                input.set_value("A visible draft", window, cx)
+            });
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 1);
+        assert_eq!(
+            cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).title),
+            "A visible draft"
+        );
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.storage_failed = true;
+            cx.notify();
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 2);
+        assert!(cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).failed));
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn timer_face_changes_still_update_running_paused_and_saved_clocks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::headless_ui_tests::ManagerHarness;
+        use gpui::AppContext as _;
+        use std::{cell::Cell, rc::Rc};
+
+        let mut manager = ManagerHarness::new(cx, 1040., 780.);
+        let model = manager.view.clone();
+        let handle = manager.handle;
+        let cat = manager
+            .cx
+            .update(|window, cx| cx.new(|cx| super::FloatingStrip::new(model, handle, window, cx)));
+        manager.view.update(&mut manager.cx, |_, cx| cx.notify());
+        manager.cx.run_until_parked();
+        let notifications = Rc::new(Cell::new(0));
+        let count = notifications.clone();
+        let _observe = manager
+            .cx
+            .cx
+            .update(|cx| cx.observe(&cat, move |_, _| count.set(count.get() + 1)));
+        let id = manager.view.update(&mut manager.cx, |view, cx| {
+            let session = view
+                .store
+                .as_mut()
+                .unwrap()
+                .start("Live timer", 1, view.now - 120)
+                .unwrap();
+            view.preparing = false;
+            view.selected_session = Some(session.id);
+            view.refresh(cx);
+            session.id
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 1);
+        let seconds = cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).seconds);
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.now += 1;
+            cx.notify();
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 2);
+        assert_eq!(
+            cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).seconds),
+            seconds + 1
+        );
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.store
+                .as_mut()
+                .unwrap()
+                .pause(id, chrono::Local::now().timestamp())
+                .unwrap();
+            view.refresh(cx);
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 3);
+        assert!(cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).paused));
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.now += 5;
+            cx.notify();
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 3);
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.finish(id, cx);
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 4);
+        assert!(cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).completed));
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.compact = true;
+            view.notify("A clock message", cx);
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 5);
+        assert_eq!(
+            cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).status),
+            "A clock message"
+        );
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.toast = None;
+            cx.notify();
+        });
+        manager.cx.run_until_parked();
+        assert_eq!(notifications.get(), 6);
     }
 
     #[cfg(feature = "ui-test-support")]

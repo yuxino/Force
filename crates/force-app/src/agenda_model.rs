@@ -737,13 +737,20 @@ impl ForceView {
         self.agenda.popup_open = false;
         self.page = Page::Agenda;
         window.focus(&self.focus_handle);
-        self.agenda.calendar_scroll_target.set(Some(
-            if self.agenda.date == Local::now().date_naive() {
-                Local::now().hour().saturating_sub(1) as u16 * 60
-            } else {
-                8 * 60
-            },
-        ));
+        let minute = self
+            .agenda
+            .plans
+            .iter()
+            .find(|plan| Some(plan.id) == self.agenda.selected_plan)
+            .map(|plan| plan.start_minute.saturating_sub(60))
+            .unwrap_or_else(|| {
+                if self.agenda.date == Local::now().date_naive() {
+                    Local::now().hour().saturating_sub(1) as u16 * 60
+                } else {
+                    8 * 60
+                }
+            });
+        self.agenda.calendar_scroll_target.set(Some(minute));
         cx.notify();
     }
 
@@ -757,6 +764,19 @@ impl ForceView {
         self.agenda.month_overview = true;
         self.clear_agenda_selection();
         true
+    }
+
+    pub(crate) fn select_agenda_today(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        let month = today.with_day(1).unwrap_or(today);
+        let same_day = self.agenda.date == today;
+        let month_changed = self.agenda.month != month;
+        self.agenda.month = month;
+        self.select_agenda_date(today, window, cx);
+        // A changed date already refreshes the month snapshot.
+        if same_day && month_changed {
+            self.refresh_agenda(cx);
+        }
     }
 
     pub(crate) fn select_agenda_date(

@@ -1,7 +1,7 @@
 //! Calendar event/layout regressions on GPUI TestPlatform. Native pixels and
 //! actual IME composition remain part of signed-app acceptance.
 
-use chrono::{Datelike, Days, Local, NaiveDate};
+use chrono::{Datelike, Days, Local, Months, NaiveDate};
 use force_core::{PlanDraft, PlanEntry, RecordIntervalEdit, Session};
 use gpui::{
     Bounds, Focusable as _, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
@@ -193,7 +193,7 @@ fn agenda_ui_same_day_today_action_suspends_the_popup_without_pointer_dismissal(
     manager.view.update_in(&mut manager.cx, |view, window, cx| {
         assert_eq!(view.agenda.date, today);
         assert!(view.agenda.editor_visible);
-        view.select_agenda_date(today, window, cx);
+        view.select_agenda_today(window, cx);
     });
     settle(&mut manager);
     assert!(!manager.cx.has_pending_prompt());
@@ -229,7 +229,7 @@ fn agenda_ui_same_day_today_action_suspends_the_popup_without_pointer_dismissal(
     manager.view.update_in(&mut manager.cx, |view, window, cx| {
         assert!(view.agenda.popup_open);
         assert!(!view.agenda.editor_visible);
-        view.select_agenda_date(today, window, cx);
+        view.select_agenda_today(window, cx);
     });
     settle(&mut manager);
     manager.view.read_with(&manager.cx, |view, cx| {
@@ -244,6 +244,134 @@ fn agenda_ui_same_day_today_action_suspends_the_popup_without_pointer_dismissal(
             view.agenda.note_input.read(cx).value(),
             "Retain the changed target date"
         );
+    });
+}
+
+#[gpui::test]
+fn agenda_ui_navigation_today_recenters_sidebar_with_a_suspended_draft(cx: &mut TestAppContext) {
+    for (width, height, navigation) in [
+        (1040., 780., "agenda-month-next"),
+        (780., 620., "agenda-month-previous"),
+    ] {
+        let mut manager = ManagerHarness::new_on_page(cx, width, height, Page::Agenda);
+        let today = Local::now().date_naive();
+        let month = today.with_day(1).unwrap();
+        let target = today.succ_opt().unwrap();
+        seed_plan(&mut manager, "Saved plan marks today");
+        manager.click("global-new-task");
+        manager.click("creation-type-plan");
+        fill_plan(
+            &mut manager,
+            "Keep the draft when recentering today",
+            target,
+            "10:00",
+            "11:00",
+            "Keep the changed date and note",
+        );
+        let draft_tag = manager
+            .view
+            .read_with(&manager.cx, |view, _| view.agenda.draft_tag);
+        manager.click("agenda-popover-close");
+        manager.view.update_in(&mut manager.cx, |view, window, cx| {
+            view.open_agenda_timeline(window, cx);
+        });
+        settle(&mut manager);
+        manager.click(navigation);
+        manager.click(navigation);
+        let browsed_month = if navigation == "agenda-month-next" {
+            month.checked_add_months(Months::new(2)).unwrap()
+        } else {
+            month.checked_sub_months(Months::new(2)).unwrap()
+        };
+        manager.view.update_in(&mut manager.cx, |view, window, cx| {
+            assert_eq!(view.agenda.date, today);
+            assert_eq!(view.agenda.month, browsed_month);
+            assert!(!view.agenda.planned_days.contains(&today));
+            assert!(view.agenda_has_suspended_draft(cx));
+            // Ordinary same-day selection must not recenter the browsed month.
+            view.select_agenda_date(today, window, cx);
+            assert_eq!(view.agenda.month, browsed_month);
+        });
+        settle(&mut manager);
+        manager.click("agenda-today");
+        assert!(!manager.cx.has_pending_prompt());
+        manager.view.read_with(&manager.cx, |view, cx| {
+            assert_eq!(view.agenda.date, today);
+            assert_eq!(view.agenda.month, month);
+            assert!(view.agenda.planned_days.contains(&today));
+            assert!(!view.agenda.month_overview);
+            assert!(!view.agenda.popup_open);
+            assert!(view.agenda_has_suspended_draft(cx));
+            assert_eq!(view.agenda.draft_tag, draft_tag);
+            assert_eq!(
+                view.agenda.title_input.read(cx).value(),
+                "Keep the draft when recentering today"
+            );
+            assert_eq!(
+                view.agenda.date_input.read(cx).value(),
+                target.format("%Y-%m-%d").to_string()
+            );
+            assert_eq!(view.agenda.start_input.read(cx).value(), "10:00");
+            assert_eq!(view.agenda.end_input.read(cx).value(), "11:00");
+            assert_eq!(
+                view.agenda.note_input.read(cx).value(),
+                "Keep the changed date and note"
+            );
+            assert!(
+                view.store
+                    .as_ref()
+                    .unwrap()
+                    .plans_for_day(target)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(view.active.is_empty());
+        });
+        manager.bounds("agenda-day-grid");
+    }
+}
+
+#[gpui::test]
+fn agenda_ui_navigation_timeline_keeps_selected_late_plan_target(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
+    let day = Local::now().date_naive().pred_opt().unwrap();
+    let plan = manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        let plan = view
+            .store
+            .as_mut()
+            .unwrap()
+            .create_plan(
+                &PlanDraft {
+                    task_id: None,
+                    title: "Late selected arrangement".to_owned(),
+                    tag_id: 1,
+                    day,
+                    start_minute: 21 * 60,
+                    end_minute: 22 * 60,
+                    note: String::new(),
+                },
+                view.now,
+            )
+            .unwrap();
+        view.open_agenda_day(day, window, cx);
+        view.select_plan(plan.id, window, cx);
+        assert_eq!(view.agenda.calendar_scroll_target.get(), Some(1200));
+        plan
+    });
+    settle(&mut manager);
+    let target = manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.open_agenda_timeline(window, cx);
+        assert_eq!(view.agenda.date, day);
+        assert_eq!(view.agenda.selected_plan, Some(plan.id));
+        assert!(!view.agenda.month_overview);
+        view.agenda.calendar_scroll_target.get()
+    });
+    // TestPlatform consumes the target without running the native frame callback.
+    assert_eq!(target, Some(1200));
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert_eq!(view.agenda.selected_plan, Some(plan.id));
+        assert!(view.agenda.calendar_scroll_target.get().is_none());
     });
 }
 
@@ -2947,7 +3075,8 @@ fn agenda_ui_archived_activity_can_be_kept_for_an_occurrence_edit_or_replaced(
 fn agenda_ui_cancel_global_add_keeps_the_original_dirty_editor_and_month(cx: &mut TestAppContext) {
     let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
     let today = Local::now().date_naive();
-    let original_day = today.checked_add_days(Days::new(40)).unwrap();
+    // Stay beyond the six-week month grid, including its trailing days.
+    let original_day = today.checked_add_months(Months::new(2)).unwrap();
     manager.view.update_in(&mut manager.cx, |view, window, cx| {
         view.open_agenda_day(original_day, window, cx);
         view.begin_plan(None, window, cx);

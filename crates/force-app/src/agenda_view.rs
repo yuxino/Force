@@ -487,10 +487,7 @@ impl ForceView {
                             .h(px(32.))
                             .child(control_label("今天", INK))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.select_agenda_date(Local::now().date_naive(), window, cx);
-                                // The selected day may already be today while browsing another month.
-                                this.agenda.month = Local::now().date_naive().with_day(1).unwrap();
-                                this.refresh_agenda(cx);
+                                this.select_agenda_today(window, cx);
                             })),
                     )
                     .child(div().flex_1())
@@ -709,9 +706,9 @@ impl ForceView {
                     .h(px(32.))
                     .mt(px(8.))
                     .child(control_label("回到今天", MUTED))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.select_agenda_date(Local::now().date_naive(), window, cx)
-                    })),
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.select_agenda_today(window, cx)),
+                    ),
             )
             .child(
                 div()
