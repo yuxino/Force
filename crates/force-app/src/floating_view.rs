@@ -557,7 +557,9 @@ impl FloatingStrip {
                     .left(px(7.))
                     .top_0()
                     .w(px(62.))
-                    .h(px(112. * scale))
+                    // Stop exactly at the readout plate (top 91); the raw
+                    // 112 * scale height overshoots it by a fraction of a pixel.
+                    .h(px(91.))
                     .child(img(crate::embedded_image_source("force-cat-clock.png")).size_full())
                     .child(blink),
             )

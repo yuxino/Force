@@ -79,7 +79,7 @@ impl ForceView {
                             .child(
                                 div()
                                     .text_size(px(18.))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child("编辑完成事项"),
                             )
                             .child(
@@ -240,7 +240,10 @@ impl ForceView {
                                                     .h(px(36.))
                                                     .px(px(8.))
                                                     .unavailable(self.storage_failed)
-                                                    .child(control_label("删除完成事项", MUTED))
+                                                    .child(control_label(
+                                                        "删除完成事项",
+                                                        DESTRUCTIVE,
+                                                    ))
                                                     .on_click(cx.listener(
                                                         move |this, _, window, cx| {
                                                             this.delete_completion(id, window, cx)

@@ -14,8 +14,9 @@ use crate::{
     view::{
         CONTROL_LINE, ControlState, DESTRUCTIVE, INK, LINE, MUTED, PAPER, SURFACE,
         TASK_SIDEBAR_WIDTH, TASK_TAG_WIDTH, TASK_TEXT_WIDTH, action_icon, button, choice_button,
-        clock, control_icon, control_label, field, field_label, outlined_button, page_heading,
-        primary_button, section_heading, selection_button, short_time, task_heading, timer_font,
+        clock, compact_time, control_icon, control_label, field, field_label, outlined_button,
+        page_heading, primary_button, section_heading, selection_button, short_time, task_heading,
+        timer_font,
     },
 };
 
@@ -23,8 +24,8 @@ impl ForceView {
     fn today_overview(&self, compact: bool, cx: &App) -> Div {
         let fraction =
             (self.today.focus_seconds as f32 / (self.goal.max(1) as f32 * 60.)).clamp(0., 1.);
-        let total = short_time(self.today.focus_seconds);
-        let goal = short_time(i64::from(self.goal) * 60);
+        let total = compact_time(self.today.focus_seconds);
+        let goal = compact_time(i64::from(self.goal) * 60);
         let summary = format!("今日专注 {total}，每日目标 {goal}");
         div()
             .debug_selector(|| "focus-summary".into())
@@ -73,7 +74,7 @@ impl ForceView {
                                     .text_size(px(20.))
                                     .line_height(relative(1.2))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(total.replace(' ', "")),
+                                    .child(total),
                             )
                             .child(
                                 div()
@@ -81,7 +82,7 @@ impl ForceView {
                                     .font(timer_font(cx))
                                     .text_size(px(13.))
                                     .text_color(rgb(MUTED))
-                                    .child(format!("/ {}", goal.replace(' ', ""))),
+                                    .child(format!("/ {goal}")),
                             ),
                     ),
             )
@@ -682,13 +683,7 @@ impl ForceView {
                             .flex()
                             .flex_col()
                             .when(tasks.is_empty() && standalone.is_empty(), |list| {
-                                list.child(
-                                    div()
-                                        .py(px(16.))
-                                        .text_size(px(13.))
-                                        .text_color(rgb(MUTED))
-                                        .child("还没有任务"),
-                                )
+                                list.child(crate::view::empty_hint("还没有任务"))
                             })
                             .children(tasks.into_iter().map(|task| {
                                 let id = task.id;
@@ -703,10 +698,7 @@ impl ForceView {
                                         if task.total_seconds == 0 {
                                             "未开始".to_owned()
                                         } else {
-                                            format!(
-                                                "累计 {}",
-                                                compact_task_time(task.total_seconds)
-                                            )
+                                            format!("累计 {}", compact_time(task.total_seconds))
                                         }
                                     },
                                     |session| {
@@ -717,7 +709,7 @@ impl ForceView {
                                             } else {
                                                 "已暂停"
                                             },
-                                            compact_task_time(session.elapsed_at(self.now))
+                                            compact_time(session.elapsed_at(self.now))
                                         )
                                     },
                                 );
@@ -804,7 +796,7 @@ impl ForceView {
                                     &format!(
                                         "{} · {}",
                                         state,
-                                        compact_task_time(session.elapsed_at(self.now))
+                                        compact_time(session.elapsed_at(self.now))
                                     ),
                                 );
                                 let help = format!(
@@ -1008,7 +1000,7 @@ impl ForceView {
                                     } else {
                                         "结束休息"
                                     },
-                                    0xffffff,
+                                    crate::control_style::START_FOREGROUND,
                                 ))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.return_to_task(window, cx)
@@ -1026,7 +1018,11 @@ impl ForceView {
                         .h(px(44.))
                         .icon(control_icon(
                             action_icon(if paused { "play" } else { "pause" }).size(px(14.)),
-                            if rest { INK } else { 0xffffff },
+                            if rest {
+                                INK
+                            } else {
+                                crate::control_style::START_FOREGROUND
+                            },
                         ))
                         .child(control_label(
                             if paused {
@@ -1038,7 +1034,11 @@ impl ForceView {
                             } else {
                                 "暂停"
                             },
-                            if rest { INK } else { 0xffffff },
+                            if rest {
+                                INK
+                            } else {
+                                crate::control_style::START_FOREGROUND
+                            },
                         ))
                         .on_click({
                             let id = session.id;
@@ -1200,7 +1200,7 @@ impl ForceView {
                                 } else {
                                     "再计一次"
                                 },
-                                0xffffff,
+                                crate::control_style::START_FOREGROUND,
                             ))
                             .tooltip(if rest {
                                 return_task.map_or_else(
@@ -1403,10 +1403,6 @@ fn activity_title(activity: &str, description: &str) -> String {
     } else {
         format!("{activity} · {description}")
     }
-}
-
-fn compact_task_time(seconds: i64) -> String {
-    short_time(seconds).replace(' ', "").replace("分钟", "分")
 }
 
 fn activity_status(activity: &str, description: &str, status: &str) -> String {

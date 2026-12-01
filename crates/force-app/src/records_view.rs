@@ -7,8 +7,8 @@ use crate::{
     label::single_line,
     model::{ForceView, day_bounds},
     view::{
-        ControlState, INK, LINE, MUTED, SURFACE, button, choice_button, clock, control_icon,
-        control_label, destructive_button, field, record_detail, record_timestamp, section_heading,
+        ControlState, INK, LINE, MUTED, SURFACE, button, choice_button, clock, compact_time,
+        control_icon, control_label, field, record_detail, record_timestamp, section_heading,
         session_times, short_time, timer_font,
     },
 };
@@ -103,6 +103,8 @@ impl ForceView {
                         || session.tag_name.to_lowercase().contains(&query))
             })
             .collect();
+        // Every row clips the same day; resolve the timezone bounds once.
+        let bounds = day_bounds(self.record_date);
 
         div()
             .debug_selector(|| "records-content".into())
@@ -134,7 +136,7 @@ impl ForceView {
                                     .font(timer_font(cx)).text_size(px(24.))
                                     .line_height(relative(1.2)).font_weight(FontWeight::MEDIUM)
                                     .text_align(TextAlign::Right)
-                                    .child(short_time(self.record_stats.focus_seconds).replace(' ', "")),
+                                    .child(compact_time(self.record_stats.focus_seconds)),
                             )
                             .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("专注时长"))
                             .child(
@@ -226,14 +228,14 @@ impl ForceView {
                                     cx.notify();
                                 }))
                         })))
-                    .children(records.iter().map(|session| self.record_row(session, cx)))
+                    .children(records.iter().map(|session| self.record_row(session, bounds, cx)))
                     .when(records.is_empty(), |body| body.child(
                         div().debug_selector(|| "record-empty-state".into()).py(px(32.))
                             .flex().items_center().gap(px(12.))
                             .text_size(px(14.)).text_color(rgb(MUTED))
                             .child(if query.is_empty() && self.record_class_filter.is_none() { "当天没有计时记录" } else { "没有匹配的计时记录" })
                             .when(self.record_class_filter.is_some(), |row| row.child(
-                                crate::view::outlined_button("clear-empty-record-search")
+                                button("clear-empty-record-search")
                                     .debug_selector(|| "clear-empty-record-search".into())
                                     .custom(crate::view::quiet_variant(cx)).h(px(32.)).px(px(8.))
                                     .child(control_label("清除分类", INK))
@@ -243,19 +245,23 @@ impl ForceView {
                                         cx.notify();
                                     })),
                             ))
-                            .when(!query.is_empty(), |row| row.child(
-                                crate::view::outlined_button(if self.record_class_filter.is_some() {
+                            .when(!query.is_empty(), |row| {
+                                // Keep the rendered selector identical to the button id.
+                                let selector = if self.record_class_filter.is_some() {
                                     "clear-empty-record-query"
                                 } else {
                                     "clear-empty-record-search"
-                                })
-                                    .debug_selector(|| "clear-empty-record-query".into())
+                                };
+                                row.child(
+                                button(selector)
+                                    .debug_selector(move || selector.into())
                                     .custom(crate::view::quiet_variant(cx)).h(px(32.)).px(px(8.))
                                     .child(control_label("清空搜索", INK))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.clear_record_search(window, cx);
                                     })),
-                            )),
+                                )
+                            }),
                     ))
                     .when(!self.record_daily_entries.is_empty(), |body| body.child(self.record_daily_section(&query, cx)))
                     .when(!self.record_moments.is_empty(), |body| body.child(self.record_moment_section(&query, cx))),
@@ -277,10 +283,8 @@ impl ForceView {
             .child(section_heading("按日记录"))
             .when(entries.is_empty(), |section| {
                 section.child(
-                    div()
-                        .py(px(8.))
-                        .text_color(rgb(MUTED))
-                        .child("没有匹配的按日记录"),
+                    crate::view::empty_hint("没有匹配的按日记录")
+                        .debug_selector(|| "record-daily-empty-search".into()),
                 )
             })
             .children(entries.into_iter().map(|entry| {
@@ -374,17 +378,13 @@ impl ForceView {
             )
             .when(no_matches, |section| {
                 section.child(
-                    div()
-                        .debug_selector(|| "record-moments-empty-search".into())
-                        .py(px(4.))
-                        .text_size(px(13.))
-                        .text_color(rgb(MUTED))
-                        .child("没有匹配的时刻"),
+                    crate::view::empty_hint("没有匹配的时刻")
+                        .debug_selector(|| "record-moments-empty-search".into()),
                 )
             })
     }
 
-    fn record_row(&self, session: &Session, cx: &mut Context<Self>) -> Div {
+    fn record_row(&self, session: &Session, bounds: (i64, i64), cx: &mut Context<Self>) -> Div {
         let id = session.id;
         let editable_record = session.clone();
         let filter_key = self
@@ -392,7 +392,7 @@ impl ForceView {
             .map_or("all", crate::settings_view::tag_class_key);
         let expanded = self.record_details == Some(id);
         let help_title = session.title.clone();
-        let (start, end) = day_bounds(self.record_date);
+        let (start, end) = bounds;
         let day_seconds = session.elapsed_between(start, end, self.now);
         let total_seconds = session.elapsed_at(self.now);
         let metadata = if expanded || session.title == session.tag_name {
@@ -629,13 +629,11 @@ impl ForceView {
                                             })),
                                     )
                                     .child(
-                                        destructive_button(("delete-record", id as u64))
+                                        button(("delete-record", id as u64))
                                             .custom(crate::view::quiet_variant(cx))
                                             .size(px(28.))
                                             .icon(control_icon(
-                                                Icon::default()
-                                                    .path("force-icons/trash.svg")
-                                                    .size(px(14.)),
+                                                crate::view::action_icon("trash"),
                                                 MUTED,
                                             ))
                                             .debug_selector(move || format!("delete-record-{id}"))
@@ -647,7 +645,7 @@ impl ForceView {
                             })
                             .when(session.finished_at.is_none(), |actions| {
                                 actions.child(
-                                    crate::view::outlined_button(("open-record-timer", id as u64))
+                                    button(("open-record-timer", id as u64))
                                         .custom(crate::view::quiet_variant(cx))
                                         .h(px(32.))
                                         .px(px(8.))

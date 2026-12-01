@@ -507,10 +507,6 @@ pub(crate) fn primary_button(id: impl Into<ElementId>) -> Button {
     button(id).primary().font_weight(FontWeight::MEDIUM)
 }
 
-pub(crate) fn destructive_button(id: impl Into<ElementId>) -> Button {
-    button(id).text_color(rgb(MUTED))
-}
-
 pub(crate) fn field(state: &Entity<gpui_component::input::InputState>) -> Input {
     // Input::h only affects multiline editors; Styled::h sets the single-line
     // control height too. Use one geometry across task, search and settings.
@@ -519,7 +515,7 @@ pub(crate) fn field(state: &Entity<gpui_component::input::InputState>) -> Input 
         .line_height(px(20.))
         .px(px(9.))
         .py(px(5.))
-        .bg(rgb(0xffffff))
+        .bg(rgb(PAPER))
         .rounded(px(6.))
 }
 
@@ -549,7 +545,10 @@ impl ControlState for Button {
 }
 
 pub(crate) fn action_icon(name: &str) -> Icon {
-    Icon::default().path(format!("force-icons/{name}.svg"))
+    // Row actions share one 14px glyph size; Icon::default() would render 16px.
+    Icon::default()
+        .path(format!("force-icons/{name}.svg"))
+        .size(px(14.))
 }
 pub(crate) fn page_heading(title: &str) -> Div {
     div()
@@ -572,6 +571,14 @@ pub(crate) fn field_label(label: &str) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(MUTED))
         .child(label.to_owned())
+}
+/// Shared empty-state hint: 13px muted text on the py8 rhythm.
+pub(crate) fn empty_hint(text: impl Into<SharedString>) -> Div {
+    div()
+        .py(px(8.))
+        .text_size(px(13.))
+        .text_color(rgb(MUTED))
+        .child(text.into())
 }
 pub(crate) fn timer_font(cx: &App) -> Font {
     let mut font = font(cx.theme().font_family.clone());
@@ -601,6 +608,25 @@ pub(crate) fn short_time(seconds: i64) -> String {
         format!("{seconds} 秒")
     } else {
         format!("{minutes} 分钟")
+    }
+}
+/// The single compact duration format for summaries, task rows and calendar
+/// cells: "1时30分" / "45分" / "30秒". Whole hours drop the zero minutes.
+pub(crate) fn compact_time(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let minutes = seconds / 60;
+    if minutes >= 60 {
+        let hours = minutes / 60;
+        let rest = minutes % 60;
+        if rest == 0 {
+            format!("{hours}时")
+        } else {
+            format!("{hours}时{rest}分")
+        }
+    } else if seconds > 0 && minutes == 0 {
+        format!("{seconds}秒")
+    } else {
+        format!("{minutes}分")
     }
 }
 pub(crate) fn session_times(session: &Session) -> String {
@@ -687,8 +713,24 @@ pub(crate) fn shortcut(label: &str, mac: &str, other: &str) -> String {
 
 #[cfg(test)]
 mod record_tests {
-    use super::session_times;
+    use super::{compact_time, session_times};
     use chrono::{Local, TimeZone};
+
+    #[test]
+    fn compact_time_uses_one_dense_format_everywhere() {
+        for (seconds, expected) in [
+            (0, "0分"),
+            (-5, "0分"),
+            (30, "30秒"),
+            (60, "1分"),
+            (45 * 60, "45分"),
+            (3600, "1时"),
+            (3600 + 30 * 60, "1时30分"),
+            (12 * 3600 + 59 * 60, "12时59分"),
+        ] {
+            assert_eq!(compact_time(seconds), expected, "seconds={seconds}");
+        }
+    }
 
     #[test]
     fn record_time_ranges_show_dates_across_midnight_and_years() {

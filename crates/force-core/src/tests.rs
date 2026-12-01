@@ -872,3 +872,26 @@ fn concurrent_v5_upgrade_is_safe() {
         assert_eq!(thread.join().unwrap().unwrap().unwrap(), 4);
     }
 }
+
+#[test]
+fn wal_mode_pairs_with_normal_synchronous_and_commits_survive_reopen() {
+    let (directory, mut store) = database();
+    let journal: String = store
+        .connection
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal.to_lowercase(), "wal");
+    let synchronous: i64 = store
+        .connection
+        .pragma_query_value(None, "synchronous", |row| row.get(0))
+        .unwrap();
+    // NORMAL (1) keeps WAL commits durable without the extra FULL fsync.
+    assert_eq!(synchronous, 1);
+    let session = store.start("Durable work", 1, 100).unwrap();
+    store.finish(session.id, 200).unwrap();
+    drop(store);
+    let store = Store::open(directory.path().join("data/force.sqlite3")).unwrap();
+    let sessions = store.sessions().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].elapsed_at(900), 100);
+}

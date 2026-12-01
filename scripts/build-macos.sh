@@ -21,6 +21,7 @@ for argument in "$@"; do
       echo 'Usage: scripts/build-macos.sh [--release] [--production] [--ad-hoc]'
       echo 'Default: signed build/Force Dev.app, isolated development identity.'
       echo '--production always uses release mode and the production data directory.'
+      echo 'Production signatures use a secure timestamp (network required); dev and ad-hoc builds stay offline-friendly.'
       echo 'FORCE_SIGN_IDENTITY selects an existing code-signing identity by hash or name.'
       exit 0
       ;;
@@ -35,7 +36,10 @@ if [[ "$production" == true ]]; then profile=release; fi
 if [[ "$ad_hoc" == true ]]; then
   identity=-
 else
-  identities="$(security find-identity -v -p codesigning)"
+  if ! identities="$(security find-identity -v -p codesigning)"; then
+    echo 'Cannot list code-signing identities from the keychain.' >&2
+    exit 1
+  fi
   requested_identity="${FORCE_SIGN_IDENTITY:-}"
   if [[ -n "$requested_identity" ]]; then
     identity="$(printf '%s\n' "$identities" | awk -v wanted="$requested_identity" '
@@ -108,13 +112,39 @@ cat > "$staged_bundle/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$staged_bundle/Contents/Info.plist" >/dev/null
-codesign --force --options runtime --timestamp=none --sign "$identity" "$staged_bundle"
-codesign --verify --deep --strict "$staged_bundle"
+# Production signatures must carry a secure timestamp so they outlive the
+# certificate; ad-hoc signing cannot use the timestamp service and dev debug
+# builds stay offline-friendly. A timestamp failure aborts instead of degrading.
+timestamp_arguments=(--timestamp=none)
+if [[ "$production" == true && "$ad_hoc" != true ]]; then
+  timestamp_arguments=(--timestamp)
+fi
+if ! codesign --force --options runtime "${timestamp_arguments[@]}" --sign "$identity" "$staged_bundle"; then
+  if [[ "${timestamp_arguments[0]}" == --timestamp ]]; then
+    echo 'Signing failed; the secure timestamp requires network access to the Apple timestamp server.' >&2
+  else
+    echo 'Signing the staged bundle failed.' >&2
+  fi
+  exit 1
+fi
+codesign --verify --deep --strict "$staged_bundle" || {
+  echo 'The freshly signed bundle failed signature verification.' >&2
+  exit 1
+}
 if [[ -f "$bundle/Contents/MacOS/force" ]] && lsof -t "$bundle/Contents/MacOS/force" >/dev/null 2>&1; then
   echo "The $bundle_name app started during the build. Quit it before replacing its bundle." >&2
   exit 1
 fi
-if [[ -e "$bundle" ]]; then rm -rf "$bundle"; fi
-mv "$staged_bundle" "$bundle"
+# Swap through the staging directory so a failed move restores the old bundle.
+if [[ -e "$bundle" ]]; then mv "$bundle" "$staging/previous.app"; fi
+if ! mv "$staged_bundle" "$bundle"; then
+  if [[ -e "$staging/previous.app" ]]; then
+    mv "$staging/previous.app" "$bundle"
+    echo "Failed to install the new bundle at $bundle; the previous bundle was restored." >&2
+  else
+    echo "Failed to install the new bundle at $bundle; there was no previous bundle to restore." >&2
+  fi
+  exit 1
+fi
 printf 'Signed bundle: build/%s.app\n' "$bundle_name"
 echo 'This is a local signed build; it has not been notarized or published.'

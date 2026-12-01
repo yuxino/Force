@@ -15,8 +15,8 @@ use crate::{
     settings_view::{tag_color_rgb, tag_text_color},
     view::{
         CHROME, ControlState, DESTRUCTIVE, HOVER, INK, LINE, MUTED, PAPER, PRESSED, SURFACE,
-        action_icon, button, choice_button, clock, control_icon, control_label, field_label,
-        primary_button, section_heading, short_time, timer_font,
+        action_icon, button, choice_button, clock, compact_time, control_icon, control_label,
+        field_label, section_heading, short_time, timer_font,
     },
 };
 
@@ -220,11 +220,7 @@ impl ForceView {
                                     .justify_center()
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(if date == today {
-                                        0xffffff
-                                    } else {
-                                        foreground
-                                    }))
+                                    .text_color(rgb(if date == today { PAPER } else { foreground }))
                                     .when(date == today, |label| label.bg(rgb(INK)))
                                     .child(date.day().to_string()),
                             )
@@ -247,18 +243,15 @@ impl ForceView {
                             .when(invested > 0, |header| {
                                 header.child(
                                     div()
+                                        .debug_selector(move || {
+                                            format!("agenda-month-invested-{date}")
+                                        })
                                         .flex_1()
                                         .min_w_0()
                                         .text_right()
                                         .text_size(px(11.))
                                         .text_color(rgb(MUTED))
-                                        .child(if invested >= 3600 {
-                                            format!("{}时{}分", invested / 3600, invested / 60 % 60)
-                                        } else if invested >= 60 {
-                                            format!("{}分", invested / 60)
-                                        } else {
-                                            format!("{invested}秒")
-                                        }),
+                                        .child(compact_time(invested)),
                                 )
                             }),
                     );
@@ -585,7 +578,7 @@ impl ForceView {
                 };
                 let is_selected = date == selected;
                 let foreground = if is_selected {
-                    0xffffff
+                    PAPER
                 } else if date.month() == month.month() {
                     INK
                 } else {
@@ -936,7 +929,7 @@ impl ForceView {
                         div()
                             .flex()
                             .justify_between()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
                             .text_color(rgb(MUTED))
                             .child(if planned == 0 {
                                 "还没有安排".to_owned()
@@ -1223,7 +1216,7 @@ impl ForceView {
                                                 .text_size(px(10.))
                                                 .line_height(px(12.))
                                                 .bg(rgb(INK))
-                                                .text_color(rgb(0xffffff))
+                                                .text_color(rgb(PAPER))
                                                 .child(minute_label(minute as u16)),
                                         ),
                                 )
@@ -1698,10 +1691,10 @@ impl ForceView {
                             })
                             .when(session.finished_at.is_none(), |row| {
                                 row.child(
-                                    primary_button("agenda-record-timer")
+                                    crate::view::outlined_button("agenda-record-timer")
                                         .debug_selector(|| "agenda-record-timer".into())
                                         .h(px(36.))
-                                        .child(control_label("返回计时", 0xffffff))
+                                        .child(control_label("返回计时", INK))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.select_session(id, window, cx)
                                         })),
@@ -1855,7 +1848,7 @@ impl ForceView {
                             )),
                         )
                         .child(
-                            button("agenda-plan-done")
+                            crate::view::outlined_button("agenda-plan-done")
                                 .debug_selector(|| "agenda-plan-done".into())
                                 .h(px(36.))
                                 .unavailable(self.storage_failed || task_completed)

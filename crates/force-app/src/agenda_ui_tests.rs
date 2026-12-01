@@ -3030,3 +3030,39 @@ fn agenda_ui_global_add_refreshes_today_month_content_after_browsing_another_mon
         .expect("today's actual arrangement title must be rendered after Cancel");
     assert_inside(title, manager.bounds("agenda-overview-grid"));
 }
+
+#[gpui::test]
+fn agenda_ui_month_invested_label_stays_one_line_inside_the_date_header(cx: &mut TestAppContext) {
+    use crate::agenda_model::{AgendaItemStatus, AgendaMonthItem};
+    for (width, height) in [(1040., 780.), (780., 620.)] {
+        let mut manager = ManagerHarness::new_on_page(cx, width, height, Page::Agenda);
+        manager.view.update_in(&mut manager.cx, |view, _, cx| {
+            let date = NaiveDate::from_ymd_opt(2026, 8, 15).unwrap();
+            view.agenda.date = date;
+            view.agenda.month = date.with_day(1).unwrap();
+            view.agenda.month_days.insert(
+                date,
+                vec![AgendaMonthItem {
+                    title: "Long focus day".to_owned(),
+                    tag_id: None,
+                    tag_class: force_core::TagClass::Legacy,
+                    tag_color: None,
+                    status: AgendaItemStatus::Recorded,
+                    seconds: 12 * 3600 + 59 * 60,
+                    planned: false,
+                    completed: false,
+                    rest: false,
+                    moved: false,
+                }],
+            );
+            cx.notify();
+        });
+        settle(&mut manager);
+        let header = manager.bounds("agenda-month-date-header-2026-08-15");
+        let invested = manager.bounds("agenda-month-invested-2026-08-15");
+        assert_inside(invested, header);
+        // The shared compact format ("12时59分") must not wrap the 20px header.
+        assert!(invested.size.height <= px(20.));
+        assert!(invested.size.width > px(0.));
+    }
+}

@@ -640,3 +640,37 @@ fn moment_ui_storage_failure_preserves_valid_draft_and_rejects_all_save_paths(
         assert!(view.record_moments.is_empty());
     });
 }
+
+#[gpui::test]
+fn moment_ui_records_empty_hints_share_one_rhythm(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Records);
+    let day = Local::now().date_naive().pred_opt().unwrap();
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.record_date = day;
+        let store = view.store.as_mut().unwrap();
+        store
+            .create_moment(
+                "A saved note",
+                day_bounds(day).0 + 3600,
+                Local::now().timestamp(),
+            )
+            .unwrap();
+        store
+            .create_daily_entry(
+                day,
+                "A saved daily entry",
+                Some(30),
+                Local::now().date_naive(),
+            )
+            .unwrap();
+        view.record_search
+            .update(cx, |input, cx| input.set_value("no-match", window, cx));
+        view.refresh(cx);
+    });
+    settle(&mut manager);
+    let daily = manager.bounds("record-daily-empty-search");
+    let moments = manager.bounds("record-moments-empty-search");
+    // Both hints use the shared 13px + py8 empty-state rhythm.
+    assert_eq!(daily.size.height, moments.size.height);
+    assert!(daily.size.height > px(16.));
+}

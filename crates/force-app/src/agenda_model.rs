@@ -131,6 +131,9 @@ pub(crate) struct AgendaState {
     pub(crate) editor_visible: bool,
     pub(crate) note_expanded: bool,
     pub(crate) month_days: BTreeMap<NaiveDate, Vec<AgendaMonthItem>>,
+    /// Today's invested seconds when the month grid was last rebuilt; the
+    /// tick uses it to rebuild only when a visible label actually changes.
+    month_days_invested: i64,
     pub(crate) plans: Vec<PlanEntry>,
     pub(crate) planned_days: Vec<NaiveDate>,
     pub(crate) actual_days: Vec<NaiveDate>,
@@ -168,7 +171,7 @@ pub(crate) struct AgendaState {
     /// Stable editor origin; changing the target date never changes draft identity.
     draft_origin_date: Option<NaiveDate>,
     generation: u64,
-    tag_options: Vec<FocusTagOption>,
+    pub(crate) tag_options: Vec<FocusTagOption>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -240,6 +243,7 @@ impl AgendaState {
             editor_visible: false,
             note_expanded: false,
             month_days: BTreeMap::new(),
+            month_days_invested: 0,
             plans: Vec::new(),
             planned_days: Vec::new(),
             actual_days: Vec::new(),
@@ -365,21 +369,12 @@ impl ForceView {
                 day_moments,
                 month_moments,
             )) => {
-                self.agenda.month_days = agenda_month_days(
-                    &visible_dates,
-                    &month_records,
-                    &month_completions,
-                    &month_plans,
-                    &self.tasks,
-                    &self.active,
-                    self.now,
-                );
-                merge_month_moments(&mut self.agenda.month_days, &month_moments);
                 self.agenda.day_moments = day_moments;
                 self.agenda.month_moments = month_moments;
                 self.agenda.month_records = month_records;
                 self.agenda.month_completions = month_completions;
                 self.agenda.month_plans = month_plans;
+                self.rebuild_agenda_month_days(&visible_dates);
                 self.agenda.plans = plans;
                 self.agenda.planned_days = planned_days;
                 self.agenda.actual_days = actual_days;
@@ -416,6 +411,31 @@ impl ForceView {
         cx.notify();
     }
 
+    /// Other pages still act on the selected day's arrangements (task
+    /// workspace actions, plan timers), so keep just that day's plans fresh
+    /// with one query; the full month snapshot loads on calendar entry.
+    pub(crate) fn refresh_agenda_plans(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        match store.plans_for_day(self.agenda.date) {
+            Ok(plans) => {
+                self.agenda.plans = plans;
+                if self
+                    .agenda
+                    .selected_plan
+                    .is_some_and(|id| !self.agenda.plans.iter().any(|plan| plan.id == id))
+                {
+                    self.agenda.selected_plan = None;
+                }
+            }
+            Err(_) => {
+                self.storage_failed = true;
+                self.notify("读取日历失败。已有内容已保留，请重试。", cx);
+            }
+        }
+    }
+
     /// Existing open intervals already expand against `self.now`; a timer tick
     /// needs no new calendar/history query or stable plan reload.
     pub(crate) fn refresh_agenda_actuals(&mut self, cx: &mut Context<Self>) {
@@ -436,16 +456,15 @@ impl ForceView {
             &visible_dates,
             self.now,
         );
-        self.agenda.month_days = agenda_month_days(
-            &visible_dates,
-            &self.agenda.month_records,
-            &self.agenda.month_completions,
-            &self.agenda.month_plans,
-            &self.tasks,
-            &self.active,
-            self.now,
-        );
-        merge_month_moments(&mut self.agenda.month_days, &self.agenda.month_moments);
+        // The month grid only renders in the overview, and its investment
+        // label moves by the second only under one minute. Rebuild at that
+        // granularity instead of reconstructing 42 cells on every tick.
+        if self.agenda.month_overview {
+            let invested = today_invested_seconds(&self.agenda.month_records, today, self.now);
+            if invested < 60 || invested / 60 != self.agenda.month_days_invested / 60 {
+                self.rebuild_agenda_month_days(&visible_dates);
+            }
+        }
         if visible_dates.contains(&today)
             && !self.agenda.actual_days.contains(&today)
             && !agenda_actual_dates(&[today], &self.active, &[], self.now).is_empty()
@@ -456,17 +475,28 @@ impl ForceView {
         cx.notify();
     }
 
+    /// Rebuild the visible month grid from the cached month snapshot without
+    /// any SQL; callers decide when the rendered granularity needs it.
+    fn rebuild_agenda_month_days(&mut self, visible_dates: &[NaiveDate]) {
+        self.agenda.month_days = agenda_month_days(
+            visible_dates,
+            &self.agenda.month_records,
+            &self.agenda.month_completions,
+            &self.agenda.month_plans,
+            &self.tasks,
+            &self.active,
+            self.now,
+        );
+        merge_month_moments(&mut self.agenda.month_days, &self.agenda.month_moments);
+        self.agenda.month_days_invested = today_invested_seconds(
+            &self.agenda.month_records,
+            Local::now().date_naive(),
+            self.now,
+        );
+    }
+
     pub(crate) fn sync_agenda_tag_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut options: Vec<_> = self
-            .tags
-            .iter()
-            .filter(|tag| tag.kind == TagKind::Focus)
-            .map(|tag| FocusTagOption {
-                id: tag.id,
-                name: tag.name.clone(),
-                color: self.display_tag_color(tag).map(str::to_owned),
-            })
-            .collect();
+        let mut options = self.focus_tag_options();
         // An archived original activity still describes this task. Keep it
         // visible while allowing the user to replace it with an available one.
         if let Some(task) = self
@@ -484,26 +514,21 @@ impl ForceView {
         self.agenda.tag_picker.update(cx, |picker, cx| {
             picker.set_trigger_width(crate::editor_dialog::content_width(window), cx);
         });
-        let selected = options
-            .iter()
-            .find(|tag| tag.id == self.agenda.draft_tag)
-            .map(|tag| tag.id);
         let enabled = self.page == Page::Agenda
             && self.agenda.editing
             && self.agenda.editor_visible
             && self.agenda_activity_editable()
             && !self.compact
             && !self.storage_failed;
-        let picker = self.agenda.tag_picker.read(cx);
-        if self.agenda.tag_options != options
-            || picker.selected_value() != selected
-            || picker.is_enabled() != enabled
-        {
-            self.agenda.tag_options = options.clone();
-            self.agenda.tag_picker.update(cx, |picker, cx| {
-                picker.synchronize(options, selected, enabled, window, cx)
-            });
-        }
+        crate::model::sync_focus_picker(
+            &self.agenda.tag_picker,
+            &mut self.agenda.tag_options,
+            options,
+            self.agenda.draft_tag,
+            enabled,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn agenda_has_unsaved_changes(&self, cx: &gpui::App) -> bool {
@@ -677,9 +702,16 @@ impl ForceView {
         let anchor = (day == self.agenda.date)
             .then_some(self.agenda.popup_anchor)
             .flatten();
+        let same_day = day == self.agenda.date;
         self.suspend_agenda_popup(window, cx);
         self.agenda.month_overview = true;
         self.select_agenda_date(day, window, cx);
+        if same_day {
+            // Same-day selection skips the query refresh; the day view may
+            // have skipped month-grid rebuilds, so bring the grid current.
+            let visible_dates = agenda_visible_dates(self.agenda.month);
+            self.rebuild_agenda_month_days(&visible_dates);
+        }
         self.clear_agenda_selection();
         self.agenda.popup_open = true;
         self.agenda.popup_anchor = anchor;
@@ -916,6 +948,15 @@ impl ForceView {
         self.agenda.editor_visible = true;
         self.agenda.popup_open = true;
         self.agenda.month_overview = true;
+        // Entering from another page leaves the month snapshot unloaded, so
+        // reload it fully there; on the calendar the day view skips rebuilds
+        // and a cached-snapshot rebuild is enough.
+        if self.page != Page::Agenda {
+            self.refresh_agenda(cx);
+        } else {
+            let visible_dates = agenda_visible_dates(self.agenda.month);
+            self.rebuild_agenda_month_days(&visible_dates);
+        }
         self.agenda.note_expanded = false;
         self.agenda.note_return_scroll = None;
         self.agenda.note_return_focus = None;
@@ -982,6 +1023,15 @@ impl ForceView {
         self.agenda.editor_visible = true;
         self.agenda.popup_open = true;
         self.agenda.month_overview = true;
+        // The day view skips month-grid rebuilds; opening the editor above
+        // the overview must show the current grid. From another page the
+        // month snapshot is unloaded, so reload it fully instead.
+        if self.page != Page::Agenda {
+            self.refresh_agenda(cx);
+        } else {
+            let visible_dates = agenda_visible_dates(self.agenda.month);
+            self.rebuild_agenda_month_days(&visible_dates);
+        }
         self.agenda.note_expanded = !plan.note.is_empty();
         self.agenda.note_return_scroll = None;
         self.agenda.note_return_focus = None;
@@ -1641,6 +1691,17 @@ fn record_touches_day(record: &Session, day: NaiveDate, now: i64) -> bool {
                     && now >= start
                     && now < end
         })
+}
+
+/// The month cell's investment label shows seconds under one minute and whole
+/// minutes afterwards; this mirrors that sum for the rebuild decision.
+fn today_invested_seconds(records: &[Session], today: NaiveDate, now: i64) -> i64 {
+    let (start, end) = day_bounds(today);
+    records
+        .iter()
+        .filter(|record| record.tag_kind != TagKind::Rest && record_touches_day(record, today, now))
+        .map(|record| record.elapsed_between(start, end, now))
+        .sum()
 }
 
 fn merge_active_records(

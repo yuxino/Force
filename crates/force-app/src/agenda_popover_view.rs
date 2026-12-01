@@ -9,8 +9,8 @@ use crate::{
     model::{ForceView, day_bounds},
     settings_view::{tag_color_rgb, tag_text_color},
     view::{
-        ControlState, INK, LINE, MUTED, button, control_icon, control_label, field, field_label,
-        primary_button, short_time,
+        ControlState, INK, LINE, MUTED, PAPER, button, control_icon, control_label, field,
+        field_label, primary_button, short_time,
     },
 };
 
@@ -49,7 +49,7 @@ impl ForceView {
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(crate::view::CONTROL_LINE))
-            .bg(rgb(0xffffff))
+            .bg(rgb(PAPER))
             .occlude()
             .flex()
             .flex_col()
@@ -574,7 +574,11 @@ impl ForceView {
                     .unavailable(self.storage_failed)
                     .child(control_label(
                         "保存",
-                        if self.storage_failed { MUTED } else { 0xffffff },
+                        if self.storage_failed {
+                            MUTED
+                        } else {
+                            crate::control_style::START_FOREGROUND
+                        },
                     ))
                     .on_click(cx.listener(|this, _, window, cx| this.save_plan(window, cx))),
             )
@@ -657,15 +661,7 @@ impl ForceView {
             .gap(px(2.))
             .when(
                 rows.is_empty() && self.agenda.day_moments.is_empty() && check_ins.is_none(),
-                |body| {
-                    body.child(
-                        div()
-                            .py(px(12.))
-                            .text_size(px(14.))
-                            .text_color(rgb(MUTED))
-                            .child("这一天还没有安排或记录。"),
-                    )
-                },
+                |body| body.child(crate::view::empty_hint("这一天还没有安排或记录。")),
             )
             .when_some(check_ins, |body, check_ins| body.child(check_ins))
             .children(rows)

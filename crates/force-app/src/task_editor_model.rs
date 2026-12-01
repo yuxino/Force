@@ -23,7 +23,7 @@ pub(crate) struct TaskDialogState {
     pub(crate) error: Option<String>,
     pub(crate) scroll: ScrollHandle,
     pub(crate) generation: u64,
-    options: Vec<FocusTagOption>,
+    pub(crate) options: Vec<FocusTagOption>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,34 +86,20 @@ impl TaskDialogState {
 
 impl ForceView {
     pub(crate) fn sync_task_dialog_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let options: Vec<_> = self
-            .tags
-            .iter()
-            .filter(|tag| tag.kind == TagKind::Focus)
-            .map(|tag| FocusTagOption {
-                id: tag.id,
-                name: tag.name.clone(),
-                color: self.display_tag_color(tag).map(str::to_owned),
-            })
-            .collect();
-        let selected = options
-            .iter()
-            .find(|tag| tag.id == self.task_editor.selected_tag)
-            .map(|tag| tag.id);
+        let options = self.focus_tag_options();
         let enabled = self.task_editor.visible && !self.compact && !self.storage_failed;
         self.task_editor.tag_picker.update(cx, |picker, cx| {
             picker.set_trigger_width(crate::editor_dialog::content_width(window), cx);
         });
-        let picker = self.task_editor.tag_picker.read(cx);
-        if options != self.task_editor.options
-            || selected != picker.selected_value()
-            || enabled != picker.is_enabled()
-        {
-            self.task_editor.options = options.clone();
-            self.task_editor.tag_picker.update(cx, |picker, cx| {
-                picker.synchronize(options, selected, enabled, window, cx)
-            });
-        }
+        crate::model::sync_focus_picker(
+            &self.task_editor.tag_picker,
+            &mut self.task_editor.options,
+            options,
+            self.task_editor.selected_tag,
+            enabled,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn open_task_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {

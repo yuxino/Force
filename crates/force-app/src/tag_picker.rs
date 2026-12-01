@@ -517,7 +517,7 @@ impl Render for TagPicker {
                     .px(px(10.))
                     .custom(
                         ButtonCustomVariant::new(cx)
-                            .color(rgb(0xffffff).into())
+                            .color(rgb(PAPER).into())
                             .foreground(rgb(INK).into())
                             .border(rgb(if focused { INK } else { CONTROL_LINE }).into())
                             .hover(rgb(HOVER).into())

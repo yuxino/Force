@@ -96,7 +96,7 @@ pub(crate) struct ForceView {
     pub(crate) activity_days: Vec<ActivityDay>,
     pub(crate) selected_tag: i64,
     pub(crate) tag_picker: Entity<TagPicker>,
-    tag_picker_options: Vec<FocusTagOption>,
+    pub(crate) tag_picker_options: Vec<FocusTagOption>,
     pub(crate) selected_session: Option<i64>,
     pub(crate) record_date: NaiveDate,
     pub(crate) activity_focus: FocusHandle,
@@ -517,38 +517,40 @@ impl ForceView {
         view
     }
 
-    pub(crate) fn sync_tag_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let options: Vec<_> = self
-            .tags
+    /// One option builder shared by every activity-picker surface.
+    pub(crate) fn focus_tag_option(&self, tag: &Tag) -> FocusTagOption {
+        FocusTagOption {
+            id: tag.id,
+            name: tag.name.clone(),
+            color: self.display_tag_color(tag).map(str::to_owned),
+        }
+    }
+
+    pub(crate) fn focus_tag_options(&self) -> Vec<FocusTagOption> {
+        self.tags
             .iter()
             .filter(|tag| tag.kind == TagKind::Focus)
-            .map(|tag| FocusTagOption {
-                id: tag.id,
-                name: tag.name.clone(),
-                color: self.display_tag_color(tag).map(str::to_owned),
-            })
-            .collect();
-        let selected = options
-            .iter()
-            .find(|option| option.id == self.selected_tag)
-            .map(|option| option.id);
+            .map(|tag| self.focus_tag_option(tag))
+            .collect()
+    }
+
+    pub(crate) fn sync_tag_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = self.focus_tag_options();
         let enabled = self.page == Page::Focus
             && !self.task_editor.visible
             && !self.compact
             && !self.storage_failed
             && self.completed.is_none()
             && (self.preparing || self.active.is_empty());
-        let options_changed = options != self.tag_picker_options;
-        let picker = self.tag_picker.read(cx);
-        let selection_changed = picker.selected_value() != selected;
-        let enabled_changed = picker.is_enabled() != enabled;
-        if !options_changed && !selection_changed && !enabled_changed {
-            return;
-        }
-        self.tag_picker.update(cx, |picker, cx| {
-            picker.synchronize(options.clone(), selected, enabled, window, cx);
-        });
-        self.tag_picker_options = options;
+        sync_focus_picker(
+            &self.tag_picker,
+            &mut self.tag_picker_options,
+            options,
+            self.selected_tag,
+            enabled,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn open_store(&mut self, cx: &mut Context<Self>) {
@@ -706,7 +708,13 @@ impl ForceView {
                         crate::platform::play_completion_sound();
                     }
                 }
-                self.refresh_agenda(cx);
+                // Calendar queries are page-scoped like analysis: navigation
+                // refreshes them on entry, so other pages skip the month load.
+                if self.page == Page::Agenda {
+                    self.refresh_agenda(cx);
+                } else {
+                    self.refresh_agenda_plans(cx);
+                }
                 self.refresh_analysis(cx);
                 if matches!(self.page, Page::Agenda | Page::Analysis) {
                     self.refresh_life(cx);
@@ -2527,6 +2535,7 @@ impl ForceView {
             })
             .detach();
         }
+        let previous_now = self.now;
         let previous_date = date_at(self.now);
         self.now = Local::now().timestamp();
         if previous_date != date_at(self.now)
@@ -2546,11 +2555,11 @@ impl ForceView {
             self.record_date = date_at(self.now);
             self.record_details = None;
         }
-        if self
+        let toast_expired = self
             .toast
             .as_ref()
-            .is_some_and(|(_, since)| since.elapsed() >= Duration::from_secs(4))
-        {
+            .is_some_and(|(_, since)| since.elapsed() >= Duration::from_secs(4));
+        if toast_expired {
             self.toast = None;
         }
         if !self.storage_failed {
@@ -2574,7 +2583,16 @@ impl ForceView {
         });
         if (completed || previous_date != date_at(self.now)) && !self.storage_failed {
             self.refresh(cx);
-        } else if self.active.iter().any(Session::is_running) && !self.storage_failed {
+            return;
+        }
+        let running = self.active.iter().any(Session::is_running);
+        // Running stats feed second-level readouts (short_time shows seconds
+        // under a minute), but only on the pages that actually render them.
+        if running
+            && !self.compact
+            && !self.storage_failed
+            && matches!(self.page, Page::Focus | Page::Agenda | Page::Records)
+        {
             let result = self
                 .store
                 .as_ref()
@@ -2595,22 +2613,51 @@ impl ForceView {
                 None => {}
             }
         }
-        if self.page == Page::Analysis
-            && !self.compact
-            && !self.storage_failed
-            && self.active.iter().any(Session::is_running)
-        {
+        if self.page == Page::Analysis && !self.compact && !self.storage_failed && running {
             self.update_analysis_today(cx);
         }
-        if self.page == Page::Agenda
-            && !self.compact
-            && !self.storage_failed
-            && self.active.iter().any(Session::is_running)
-        {
+        if self.page == Page::Agenda && !self.compact && !self.storage_failed && running {
             self.refresh_agenda_actuals(cx);
         }
-        cx.notify();
+        // Idle windows have no second hand: the calendar now-line and life
+        // spans move by the minute, and toasts expire on their own schedule.
+        // Running timers and an open paused-record detail keep every second.
+        let paused_details = self.page == Page::Records
+            && self.record_details.is_some()
+            && self.active.iter().any(Session::is_paused);
+        if running || paused_details || toast_expired || previous_now / 60 != self.now / 60 {
+            cx.notify();
+        }
     }
+}
+
+/// Shared picker tail for every activity picker: synchronize the entity only
+/// when options, selection or enabled state actually changed, so the per-render
+/// sync calls stay quiet and keep their cached options authoritative.
+pub(crate) fn sync_focus_picker(
+    picker: &Entity<TagPicker>,
+    cached_options: &mut Vec<FocusTagOption>,
+    options: Vec<FocusTagOption>,
+    selected_id: i64,
+    enabled: bool,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let selected = options
+        .iter()
+        .find(|option| option.id == selected_id)
+        .map(|option| option.id);
+    let current = picker.read(cx);
+    if *cached_options == options
+        && current.selected_value() == selected
+        && current.is_enabled() == enabled
+    {
+        return;
+    }
+    *cached_options = options.clone();
+    picker.update(cx, |picker, cx| {
+        picker.synchronize(options, selected, enabled, window, cx);
+    });
 }
 
 pub(crate) struct FloatingStrip {

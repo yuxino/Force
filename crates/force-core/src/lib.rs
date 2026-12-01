@@ -267,7 +267,10 @@ impl Store {
             life::migrate_v10(&mut connection)?;
         }
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        connection.pragma_update(None, "synchronous", "FULL")?;
+        // WAL + NORMAL is the standard durable pairing: commits skip the second
+        // fsync, power loss can drop only the last transaction and never
+        // corrupts the database. FULL doubled fsync latency on every write.
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(Self { connection })
     }
 

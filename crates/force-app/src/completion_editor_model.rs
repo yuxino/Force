@@ -37,7 +37,7 @@ pub(crate) struct CompletionEditorState {
     snapshot: Option<CompletedTaskEditSnapshot>,
     baseline: Option<CompletionFields>,
     generation: u64,
-    options: Vec<FocusTagOption>,
+    pub(crate) options: Vec<FocusTagOption>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -277,11 +277,7 @@ impl ForceView {
             .filter(|tag| {
                 tag.kind == TagKind::Focus || original.is_some_and(|task| task.tag_id == tag.id)
             })
-            .map(|tag| FocusTagOption {
-                id: tag.id,
-                name: tag.name.clone(),
-                color: self.display_tag_color(tag).map(str::to_owned),
-            })
+            .map(|tag| self.focus_tag_option(tag))
             .collect();
         if let Some(task) = original
             && !options.iter().any(|option| option.id == task.tag_id)
@@ -292,21 +288,16 @@ impl ForceView {
                 color: None,
             });
         }
-        let selected = options
-            .iter()
-            .find(|option| option.id == self.completion_editor.activity)
-            .map(|option| option.id);
         let enabled = self.completion_editor.visible && !self.compact && !self.storage_failed;
-        let picker = self.completion_editor.picker.read(cx);
-        if options != self.completion_editor.options
-            || picker.selected_value() != selected
-            || picker.is_enabled() != enabled
-        {
-            self.completion_editor.picker.update(cx, |picker, cx| {
-                picker.synchronize(options.clone(), selected, enabled, window, cx)
-            });
-            self.completion_editor.options = options;
-        }
+        crate::model::sync_focus_picker(
+            &self.completion_editor.picker,
+            &mut self.completion_editor.options,
+            options,
+            self.completion_editor.activity,
+            enabled,
+            window,
+            cx,
+        );
         let width = (f32::from(window.viewport_size().width) - 88.).min(480.);
         self.completion_editor
             .picker

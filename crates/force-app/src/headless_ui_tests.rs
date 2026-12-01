@@ -4474,3 +4474,239 @@ fn headless_ui_new_activity_and_empty_minutes_do_not_show_premature_errors(
         });
     }
 }
+
+#[gpui::test]
+fn headless_ui_tick_redraws_only_when_a_visible_second_hand_exists(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new(cx, 1040., 780.);
+    manager.cx.run_until_parked();
+    let notifies = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let counter = notifies.clone();
+    let view = manager.view.clone();
+    let _subscription = manager
+        .cx
+        .update(|_, cx| cx.observe(&view, move |_, _| counter.set(counter.get() + 1)));
+    // Idle: two ticks inside one minute must not redraw either window.
+    let before_minute = Local::now().timestamp() / 60;
+    manager.view.update(&mut manager.cx, |view, cx| {
+        view.tick(cx);
+        view.tick(cx);
+    });
+    let after_minute = Local::now().timestamp() / 60;
+    if before_minute == after_minute {
+        assert_eq!(notifies.get(), 0);
+    }
+    // Running: every tick keeps the second-level stats and notifies.
+    let first = manager.view.update(&mut manager.cx, |view, cx| {
+        let now = view.now;
+        view.store
+            .as_mut()
+            .unwrap()
+            .start("Live timer", 1, now - 5)
+            .unwrap();
+        view.refresh(cx);
+        view.today.focus_seconds
+    });
+    notifies.set(0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let second = manager.view.update(&mut manager.cx, |view, cx| {
+        view.tick(cx);
+        view.today.focus_seconds
+    });
+    assert!(second > first, "running stats must advance each second");
+    assert!(
+        notifies.get() >= 1,
+        "running timers keep the per-second redraw"
+    );
+}
+
+#[gpui::test]
+fn headless_ui_agenda_refresh_is_page_scoped_and_navigation_reloads(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new(cx, 1040., 780.);
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let now = view.now;
+        view.store
+            .as_mut()
+            .unwrap()
+            .start("Calendar work", 1, now - 60)
+            .unwrap();
+        view.refresh(cx);
+        assert!(
+            view.active
+                .iter()
+                .any(|session| session.title == "Calendar work")
+        );
+        // The focus page skips the calendar load entirely.
+        assert!(
+            !view
+                .agenda
+                .records
+                .iter()
+                .any(|record| record.title == "Calendar work")
+        );
+    });
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.navigate(Page::Agenda, window, cx);
+    });
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(
+            view.agenda
+                .records
+                .iter()
+                .any(|record| record.title == "Calendar work")
+        );
+        assert!(view.agenda.stats.focus_seconds > 0);
+    });
+    // A write while the calendar is visible refreshes it immediately.
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let now = view.now;
+        assert!(view.write(|store| store.start("Second round", 1, now - 5), cx));
+        assert!(
+            view.agenda
+                .records
+                .iter()
+                .any(|record| record.title == "Second round")
+        );
+        assert!(view.agenda.stats.focus_seconds > 0);
+    });
+}
+
+#[gpui::test]
+fn headless_ui_month_grid_rebuilds_at_the_visible_granularity(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Agenda);
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let today = Local::now().date_naive();
+        let anchor = day_bounds(today).0 + 3600;
+        let first = view
+            .store
+            .as_mut()
+            .unwrap()
+            .start("Grid work", 1, anchor - 90)
+            .unwrap();
+        view.refresh(cx);
+        view.now = anchor;
+        view.refresh_agenda(cx);
+        let invested = |view: &ForceView| -> i64 {
+            view.agenda
+                .month_days
+                .get(&today)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|item| !item.planned && !item.moved && !item.rest)
+                        .map(|item| item.seconds)
+                        .sum()
+                })
+                .unwrap_or(0)
+        };
+        assert!(view.agenda.month_overview);
+        assert_eq!(invested(view), 90);
+        // Same invested minute: the tick path must not rebuild 42 cells.
+        view.agenda.month_days.clear();
+        view.refresh_agenda_actuals(cx);
+        assert!(view.agenda.month_days.is_empty());
+        // Crossing the invested minute rebuilds the grid.
+        view.now = anchor + 60;
+        view.refresh_agenda_actuals(cx);
+        assert_eq!(invested(view), 150);
+        // Under one minute the cell label shows seconds: rebuild every tick.
+        let store = view.store.as_mut().unwrap();
+        store.finish(first.id, anchor + 60).unwrap();
+        store.delete_session(first.id).unwrap();
+        store.start("Fresh minute", 1, anchor + 50).unwrap();
+        view.refresh(cx);
+        view.now = anchor + 60;
+        view.refresh_agenda(cx);
+        assert_eq!(invested(view), 10);
+        view.agenda.month_days.clear();
+        view.refresh_agenda_actuals(cx);
+        assert_eq!(invested(view), 10);
+    });
+}
+
+#[gpui::test]
+fn headless_ui_analysis_tick_refreshes_only_today_bucket(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Analysis);
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let now = view.now;
+        view.store
+            .as_mut()
+            .unwrap()
+            .start("Analysis timer", 1, now - 30)
+            .unwrap();
+        view.refresh(cx);
+        assert_eq!(
+            view.analysis.days.len(),
+            view.analysis.period.days() as usize
+        );
+        let base = view.now;
+        let before = view.analysis.days.last().unwrap().values.focus_seconds;
+        assert!(before >= 30);
+        let older: Vec<_> = view.analysis.days[..view.analysis.days.len() - 1]
+            .iter()
+            .map(|day| day.values)
+            .collect();
+        view.now = base + 1;
+        view.update_analysis_today(cx);
+        assert_eq!(
+            view.analysis.days.last().unwrap().values.focus_seconds,
+            before + 1
+        );
+        let older_after: Vec<_> = view.analysis.days[..view.analysis.days.len() - 1]
+            .iter()
+            .map(|day| day.values)
+            .collect();
+        assert_eq!(older, older_after, "older analysis days stay cached");
+        assert_eq!(
+            view.analysis.total.focus_seconds,
+            older.iter().map(|values| values.focus_seconds).sum::<i64>() + before + 1
+        );
+    });
+}
+
+#[gpui::test]
+fn headless_ui_activity_pickers_stay_synchronized_through_one_helper(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new(cx, 1040., 780.);
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.selected_tag = 1;
+        view.sync_tag_picker(window, cx);
+        view.sync_task_dialog_picker(window, cx);
+        view.sync_record_editor_picker(window, cx);
+        view.sync_completion_editor_picker(window, cx);
+        view.sync_agenda_tag_picker(window, cx);
+    });
+    let picker = manager
+        .view
+        .read_with(&manager.cx, |view, _| view.tag_picker.clone());
+    let notifies = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let counter = notifies.clone();
+    let _subscription = manager
+        .cx
+        .update(|_, cx| cx.observe(&picker, move |_, _| counter.set(counter.get() + 1)));
+    // Unchanged data: a repeated sync must stay quiet.
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.sync_tag_picker(window, cx);
+    });
+    assert_eq!(notifies.get(), 0);
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert!(view.write(|store| store.rename_tag(1, "Renamed activity"), cx));
+        view.sync_tag_picker(window, cx);
+        view.sync_task_dialog_picker(window, cx);
+        view.sync_record_editor_picker(window, cx);
+        view.sync_completion_editor_picker(window, cx);
+        view.sync_agenda_tag_picker(window, cx);
+        for options in [
+            &view.tag_picker_options,
+            &view.task_editor.options,
+            &view.record_editor.options,
+            &view.completion_editor.options,
+            &view.agenda.tag_options,
+        ] {
+            assert_eq!(
+                options.iter().find(|option| option.id == 1).unwrap().name,
+                "Renamed activity"
+            );
+        }
+        assert_eq!(view.tag_picker.read(cx).selected_value(), Some(1));
+    });
+    assert!(notifies.get() >= 1);
+}

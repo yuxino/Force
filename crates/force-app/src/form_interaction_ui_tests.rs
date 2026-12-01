@@ -362,3 +362,17 @@ fn completion_editor_matches_cancel_before_save_and_uses_date_picker(cx: &mut Te
         );
     });
 }
+
+#[gpui::test]
+fn settings_tag_form_uses_the_standard_field_height(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1512., 865., Page::Settings);
+    manager.click("new-tag");
+    let input = manager.bounds("tag-input");
+    // The name field follows the shared 40px field geometry.
+    assert_eq!(input.size.height, px(40.));
+    // The color row stays compact beside its 28px swatches.
+    let colors = manager.bounds("tag-color-options");
+    assert!(colors.size.height <= px(36.));
+    let form = manager.bounds("settings-form");
+    assert!(form.size.height <= px(240.));
+}

@@ -6,8 +6,8 @@ use crate::{
     analysis_model::{AnalysisPeriod, AnalysisScope},
     model::ForceView,
     view::{
-        INK, LINE, MUTED, SURFACE, button, choice_button, control_icon, control_label,
-        section_heading, short_time, timer_font,
+        INK, LINE, MUTED, SURFACE, button, choice_button, compact_time, control_icon,
+        control_label, section_heading, timer_font,
     },
 };
 
@@ -175,7 +175,7 @@ impl ForceView {
                                 .text_size(px(24.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .line_height(relative(1.2))
-                                .child(short_time(seconds).replace(' ', "")),
+                                .child(compact_time(seconds)),
                         )
                 }),
             )

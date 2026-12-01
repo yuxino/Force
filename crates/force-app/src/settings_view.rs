@@ -366,9 +366,7 @@ impl ForceView {
                                             .custom(crate::view::quiet_variant(cx))
                                             .size(px(32.))
                                             .icon(control_icon(
-                                                Icon::default()
-                                                    .path("force-icons/pencil.svg")
-                                                    .size(px(15.)),
+                                                crate::view::action_icon("pencil"),
                                                 if editing { INK } else { MUTED },
                                             ))
                                             .tooltip("编辑活动")
@@ -382,9 +380,7 @@ impl ForceView {
                                             .custom(crate::view::quiet_variant(cx))
                                             .size(px(32.))
                                             .icon(control_icon(
-                                                Icon::default()
-                                                    .path("force-icons/trash.svg")
-                                                    .size(px(15.)),
+                                                crate::view::action_icon("trash"),
                                                 MUTED,
                                             ))
                                             .tooltip("移除活动")
@@ -442,7 +438,7 @@ impl ForceView {
                 div()
                     .debug_selector(|| "tag-input".into())
                     .w_full()
-                    .child(gpui::Styled::h(field(&self.tag_input), px(36.))),
+                    .child(field(&self.tag_input)),
             ))
             .child(tag_form_row(
                 "分类",

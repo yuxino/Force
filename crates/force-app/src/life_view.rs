@@ -82,7 +82,12 @@ impl ForceView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(control_label("还没有坚持事项。", MUTED))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .child("还没有坚持事项。"),
+                    )
                     .child(self.life_add_button(cx)),
             );
         };
@@ -166,7 +171,7 @@ impl ForceView {
                     .child(self.life_add_button(cx).flex_shrink_0()),
             )
             .when(!any_visible, |panel| {
-                panel.child(control_label("在「显示」中选择要看的内容。", MUTED))
+                panel.child(crate::view::empty_hint("在「显示」中选择要看的内容。"))
             })
             .when(board.shows(LifeModule::Total), |panel| {
                 panel.child(self.life_total(item, cx))
@@ -493,7 +498,7 @@ impl ForceView {
             .gap(px(8.))
             .child(section_heading("近 7 天明细"))
             .when(days.is_empty(), |body| {
-                body.child(control_label("这段时间没有打卡。", MUTED))
+                body.child(crate::view::empty_hint("这段时间没有打卡。"))
             })
             .child(div().children(days.into_iter().map(|entry| {
                 let day = entry.day;

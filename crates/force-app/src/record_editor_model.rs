@@ -127,7 +127,7 @@ pub(crate) struct RecordEditorState {
     baseline: Option<RecordFields>,
     generation: u64,
     next_interval: u64,
-    options: Vec<FocusTagOption>,
+    pub(crate) options: Vec<FocusTagOption>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -461,11 +461,7 @@ impl ForceView {
             .filter(|tag| {
                 tag.kind == TagKind::Focus || original.is_some_and(|record| record.tag_id == tag.id)
             })
-            .map(|tag| FocusTagOption {
-                id: tag.id,
-                name: tag.name.clone(),
-                color: self.display_tag_color(tag).map(str::to_owned),
-            })
+            .map(|tag| self.focus_tag_option(tag))
             .collect();
         if let Some(record) = original
             && !options.iter().any(|option| option.id == record.tag_id)
@@ -476,21 +472,16 @@ impl ForceView {
                 color: self.display_session_color(record).map(str::to_owned),
             });
         }
-        let selected = options
-            .iter()
-            .find(|option| option.id == self.record_editor.activity)
-            .map(|option| option.id);
         let enabled = self.record_editor.visible && !self.compact && !self.storage_failed;
-        let picker = self.record_editor.picker.read(cx);
-        if options != self.record_editor.options
-            || picker.selected_value() != selected
-            || picker.is_enabled() != enabled
-        {
-            self.record_editor.picker.update(cx, |picker, cx| {
-                picker.synchronize(options.clone(), selected, enabled, window, cx)
-            });
-            self.record_editor.options = options;
-        }
+        crate::model::sync_focus_picker(
+            &self.record_editor.picker,
+            &mut self.record_editor.options,
+            options,
+            self.record_editor.activity,
+            enabled,
+            window,
+            cx,
+        );
         let width = crate::editor_dialog::content_width(window);
         self.record_editor
             .picker
