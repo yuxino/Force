@@ -49,7 +49,7 @@ pub(crate) fn overlay(id: &'static str, window: &Window, content: impl IntoEleme
                 .w(size.width)
                 .h(size.height - px(HEADER_HEIGHT))
                 .occlude()
-                .bg(rgba(0x00000016))
+                .bg(rgba(0x00000038))
                 .flex()
                 .items_center()
                 .justify_center()

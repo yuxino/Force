@@ -323,17 +323,15 @@ impl ForceView {
                                     .gap(px(12.))
                                     .border_b_1()
                                     .border_color(rgb(LINE))
-                                    .when_some(
-                                        self.display_tag_color(tag).and_then(tag_color_rgb),
-                                        |row, color| {
-                                            row.child(
-                                                div()
-                                                    .size(px(8.))
-                                                    .flex_shrink_0()
-                                                    .rounded_full()
-                                                    .bg(rgb(color)),
-                                            )
-                                        },
+                                    .child(
+                                        div()
+                                            .size(px(8.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .when_some(
+                                                self.display_tag_color(tag).and_then(tag_color_rgb),
+                                                |dot, color| dot.bg(rgb(color)),
+                                            ),
                                     )
                                     .child(
                                         single_line(tag.name.clone(), 14.)
@@ -646,7 +644,7 @@ impl ForceView {
                                 .justify_start()
                                 .px(px(12.))
                                 .w_full()
-                                .h(px(36.))
+                                .h(px(40.))
                                 .unavailable(
                                     self.update_state == crate::updates::UpdateState::Checking,
                                 )
@@ -658,7 +656,8 @@ impl ForceView {
                                 div()
                                     .debug_selector(|| "settings-update-status".into())
                                     .w_full()
-                                    .text_size(px(12.))
+                                    .text_size(px(13.))
+                                    .line_height(px(19.))
                                     .text_color(rgb(MUTED))
                                     .whitespace_normal()
                                     .child(message),
@@ -671,7 +670,7 @@ impl ForceView {
                         .justify_start()
                         .px(px(12.))
                         .w_full()
-                        .h(px(36.))
+                        .h(px(40.))
                         .child(control_label("打开数据文件夹", INK))
                         .on_click(cx.listener(|this, _, _, cx| cx.reveal_path(&this.data_dir))),
                 )
@@ -683,7 +682,7 @@ impl ForceView {
                             .px(px(12.))
                             .custom(crate::view::quiet_variant(cx))
                             .w_full()
-                            .h(px(36.))
+                            .h(px(40.))
                             .child(control_label("退出 Force", MUTED))
                             .on_click(cx.listener(|_, _, _, cx| cx.quit())),
                     ),

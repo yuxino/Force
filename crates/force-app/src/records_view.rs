@@ -167,21 +167,38 @@ impl ForceView {
                                     .child(if query.is_empty() && self.record_class_filter.is_none() { format!("{} 条计时记录", self.history.len()) }
                                         else { format!("匹配 {} 条计时记录", records.len()) })))
                             .child(
-                                div().w(px(240.)).flex_shrink_0()
-                                    .child(field(&self.record_search)
-                                        .prefix(Icon::new(IconName::Search).size(px(14.)).text_color(rgb(MUTED)))
-                                        .when(!query.is_empty(), |input| input.suffix(
-                                            button("clear-record-search")
-                                                .debug_selector(|| "clear-record-search".into())
-                                                .custom(crate::view::quiet_variant(cx)).size(px(24.))
-                                                .icon(control_icon(Icon::new(IconName::Close).size(px(13.)), MUTED))
-                                                .tooltip("清空搜索")
-                                                .on_click(cx.listener(|this, _, window, cx| this.clear_record_search(window, cx))),
-                                        ))),
+                                div().flex().items_center().gap(px(8.)).flex_shrink_0()
+                                    .when(self.record_moments.is_empty(), |row| {
+                                        row.child(
+                                            button("record-new-moment")
+                                                .debug_selector(|| "record-new-moment".into())
+                                                .custom(crate::view::quiet_variant(cx))
+                                                .h(px(40.))
+                                                .px(px(8.))
+                                                .icon(control_icon(Icon::new(IconName::Plus).size(px(14.)), INK))
+                                                .child(control_label("随手记", INK))
+                                                .tooltip("在当前日期添加随手记")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    let date = this.record_date;
+                                                    this.begin_moment(Some(date), window, cx);
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        div().w(px(240.)).flex_shrink_0()
+                                            .child(field(&self.record_search)
+                                                .prefix(Icon::new(IconName::Search).size(px(14.)).text_color(rgb(MUTED)))
+                                                .when(!query.is_empty(), |input| input.suffix(
+                                                    button("clear-record-search")
+                                                        .debug_selector(|| "clear-record-search".into())
+                                                        .custom(crate::view::quiet_variant(cx)).size(px(24.))
+                                                        .icon(control_icon(Icon::new(IconName::Close).size(px(13.)), MUTED))
+                                                        .tooltip("清空搜索")
+                                                        .on_click(cx.listener(|this, _, window, cx| this.clear_record_search(window, cx))),
+                                                ))),
+                                    ),
                             ),
                     )
-                    .when(!self.record_daily_entries.is_empty(), |body| body.child(self.record_daily_section(&query, cx)))
-                    .when(!self.record_moments.is_empty(), |body| body.child(self.record_moment_section(&query, cx)))
                     .child(div().debug_selector(|| "record-class-filters".into()).flex().flex_wrap().gap(px(6.)).py(px(8.))
                         .children([
                             (None, "全部", "all"),
@@ -198,6 +215,14 @@ impl ForceView {
                                 .child(control_label(label, if selected { INK } else { MUTED }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.record_class_filter = class;
+                                    if this.record_details.is_some_and(|id| {
+                                        !this.history.iter().any(|session| {
+                                            session.id == id
+                                                && class.is_none_or(|class| session.tag_class == class)
+                                        })
+                                    }) {
+                                        this.record_details = None;
+                                    }
                                     cx.notify();
                                 }))
                         })))
@@ -206,18 +231,34 @@ impl ForceView {
                         div().debug_selector(|| "record-empty-state".into()).py(px(32.))
                             .flex().items_center().gap(px(12.))
                             .text_size(px(14.)).text_color(rgb(MUTED))
-                            .child(if query.is_empty() && self.record_class_filter.is_none() { "当天没有计时记录" } else { "没有匹配的记录" })
-                            .when(!query.is_empty() || self.record_class_filter.is_some(), |row| row.child(
+                            .child(if query.is_empty() && self.record_class_filter.is_none() { "当天没有计时记录" } else { "没有匹配的计时记录" })
+                            .when(self.record_class_filter.is_some(), |row| row.child(
                                 crate::view::outlined_button("clear-empty-record-search")
                                     .debug_selector(|| "clear-empty-record-search".into())
                                     .custom(crate::view::quiet_variant(cx)).h(px(32.)).px(px(8.))
-                                    .child(control_label(if self.record_class_filter.is_some() { "清除筛选" } else { "清空搜索" }, INK))
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                    .child(control_label("清除分类", INK))
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         this.record_class_filter = None;
+                                        this.record_details = None;
+                                        cx.notify();
+                                    })),
+                            ))
+                            .when(!query.is_empty(), |row| row.child(
+                                crate::view::outlined_button(if self.record_class_filter.is_some() {
+                                    "clear-empty-record-query"
+                                } else {
+                                    "clear-empty-record-search"
+                                })
+                                    .debug_selector(|| "clear-empty-record-query".into())
+                                    .custom(crate::view::quiet_variant(cx)).h(px(32.)).px(px(8.))
+                                    .child(control_label("清空搜索", INK))
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.clear_record_search(window, cx);
                                     })),
                             )),
-                    )),
+                    ))
+                    .when(!self.record_daily_entries.is_empty(), |body| body.child(self.record_daily_section(&query, cx)))
+                    .when(!self.record_moments.is_empty(), |body| body.child(self.record_moment_section(&query, cx))),
             )
     }
 
@@ -466,13 +507,17 @@ impl ForceView {
                                             )
                                             .child(
                                                 single_line(
-                                                    format!(
-                                                        "{} · {}",
-                                                        metadata,
-                                                        crate::settings_view::tag_class_label(
-                                                            session.tag_class
+                                                    if expanded {
+                                                        metadata
+                                                    } else {
+                                                        format!(
+                                                            "{} · {}",
+                                                            metadata,
+                                                            crate::settings_view::tag_class_label(
+                                                                session.tag_class
+                                                            )
                                                         )
-                                                    ),
+                                                    },
                                                     13.,
                                                 )
                                                 .min_w_0()
@@ -492,7 +537,7 @@ impl ForceView {
                                                 .child(status),
                                         )
                                     })
-                                    .when(session.timing_estimated, |body| {
+                                    .when(!expanded && session.timing_estimated, |body| {
                                         body.child(
                                             div()
                                                 .debug_selector(move || {
@@ -505,7 +550,9 @@ impl ForceView {
                                         )
                                     })
                                     .when(
-                                        session.timing_adjusted && !session.timing_estimated,
+                                        !expanded
+                                            && session.timing_adjusted
+                                            && !session.timing_estimated,
                                         |body| {
                                             body.child(
                                                 div()

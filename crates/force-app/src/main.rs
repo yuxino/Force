@@ -200,7 +200,7 @@ fn main() -> anyhow::Result<()> {
         theme.primary_hover = rgb(0x414141).into();
         theme.primary_active = rgb(0x111111).into();
         theme.primary_foreground = rgb(0xffffff).into();
-        theme.ring = rgb(0x9a9a9a).into();
+        theme.ring = rgb(view::MUTED).into();
         theme.caret = rgb(view::INK).into();
         theme.background = rgba(0x00000000).into();
         theme.popover = rgb(view::PAPER).into();

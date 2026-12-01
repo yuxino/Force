@@ -634,8 +634,8 @@ pub(crate) fn recent_chips_row<V: 'static>(
                             .hover(rgb(HOVER).into())
                             .active(rgb(PRESSED).into()),
                     )
-                    .h(px(22.))
-                    .px(px(7.))
+                    .h(px(26.))
+                    .px(px(8.))
                     .rounded(px(4.))
                     .tooltip(format!("快速选择活动：{name}"))
                     .child(
@@ -658,7 +658,7 @@ pub(crate) fn recent_chips_row<V: 'static>(
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .text_size(px(12.))
+                                    .text_size(px(13.))
                                     .font_weight(if is_selected {
                                         FontWeight::MEDIUM
                                     } else {

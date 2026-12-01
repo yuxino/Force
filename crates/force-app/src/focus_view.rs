@@ -20,7 +20,7 @@ use crate::{
 };
 
 impl ForceView {
-    fn today_overview(&self, cx: &App) -> Div {
+    fn today_overview(&self, compact: bool, cx: &App) -> Div {
         let fraction =
             (self.today.focus_seconds as f32 / (self.goal.max(1) as f32 * 60.)).clamp(0., 1.);
         let total = short_time(self.today.focus_seconds);
@@ -32,7 +32,7 @@ impl ForceView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .pb(px(24.))
+            .pb(px(if compact { 16. } else { 24. }))
             .child(
                 div()
                     .flex()
@@ -134,11 +134,11 @@ impl ForceView {
             .max_w(px(976.))
             .mx_auto()
             .px(px(40.))
-            .pt(px(32.))
-            .pb(px(32.))
+            .pt(px(if compact { 24. } else { 32. }))
+            .pb(px(if compact { 16. } else { 32. }))
             .flex()
             .flex_col()
-            .child(self.today_overview(cx))
+            .child(self.today_overview(compact, cx))
             .when(self.storage_failed, |body| {
                 body.child(self.storage_notice(cx))
             })
@@ -168,7 +168,13 @@ impl ForceView {
                                         .when(self.browsing_other_timer(), |body| {
                                             body.when_some(
                                                 self.timer_context(cx),
-                                                |body, context| body.child(context.mb(px(12.))),
+                                                |body, context| {
+                                                    body.child(context.mb(px(if compact {
+                                                        8.
+                                                    } else {
+                                                        12.
+                                                    })))
+                                                },
                                             )
                                         })
                                         .child(if let Some(session) = &self.completed {
@@ -179,7 +185,7 @@ impl ForceView {
                                             self.running_panel(session, compact, cx)
                                                 .into_any_element()
                                         } else {
-                                            self.prepare_panel(cx).into_any_element()
+                                            self.prepare_panel(compact, cx).into_any_element()
                                         }),
                                 )
                                 .child(scroll_rail(
@@ -192,7 +198,7 @@ impl ForceView {
             })
     }
 
-    fn prepare_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn prepare_panel(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let no_focus_tags = !self.tags.iter().any(|tag| tag.kind == TagKind::Focus);
         let disabled = !self.can_start_task(cx);
         // An unselected new form is incomplete, not an error. Removed
@@ -208,7 +214,7 @@ impl ForceView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(if compact { 10. } else { 12. }))
             .child(
                 div()
                     .h(px(32.))
@@ -552,7 +558,9 @@ impl ForceView {
                             disabled,
                         )
                         .debug_selector(|| "start-focus".into())
-                        .tooltip(if self.browsing_other_timer() {
+                        .tooltip(if self.task_has_unsaved_changes(cx) {
+                            "先保存或撤销修改"
+                        } else if self.browsing_other_timer() {
                             "暂停当前计时或结束当前休息，再开始所选任务；已计时间保留"
                         } else {
                             "开始所选任务的本次计时"
@@ -600,7 +608,11 @@ impl ForceView {
                             .h(px(36.))
                             .w(px(112.))
                             .child(control_label("完成任务", MUTED))
-                            .tooltip("从任务列表移出，保留全部计时记录")
+                            .tooltip(if self.task_has_unsaved_changes(cx) {
+                                "先保存或撤销修改"
+                            } else {
+                                "从任务列表移出，保留全部计时记录"
+                            })
                             .unavailable(self.task_has_unsaved_changes(cx))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.complete_current_task(window, cx)
@@ -691,22 +703,30 @@ impl ForceView {
                                         if task.total_seconds == 0 {
                                             "未开始".to_owned()
                                         } else {
-                                            format!("累计 {}", short_time(task.total_seconds))
+                                            format!(
+                                                "累计 {}",
+                                                compact_task_time(task.total_seconds)
+                                            )
                                         }
                                     },
                                     |session| {
                                         format!(
-                                            "{} · 本次 {}",
+                                            "{} · {}",
                                             if session.is_running() {
                                                 "计时中"
                                             } else {
                                                 "已暂停"
                                             },
-                                            short_time(session.elapsed_at(self.now))
+                                            compact_task_time(session.elapsed_at(self.now))
                                         )
                                     },
                                 );
                                 let status = activity_status(&task.tag_name, &task.title, &status);
+                                let help = format!(
+                                    "{}\n{}",
+                                    activity_title(&task.tag_name, &task.title),
+                                    status
+                                );
                                 choice_button(("task-row", id as u64), selected, SURFACE, cx)
                                     .debug_selector(move || format!("task-row-{id}"))
                                     .w_full()
@@ -718,7 +738,7 @@ impl ForceView {
                                     .border_color(rgb(LINE))
                                     .justify_start()
                                     .flex_shrink_0()
-                                    .tooltip(activity_title(&task.tag_name, &task.title))
+                                    .tooltip(help)
                                     .child(
                                         div()
                                             .debug_selector(move || format!("task-column-{id}"))
@@ -773,6 +793,25 @@ impl ForceView {
                             .children(standalone.into_iter().map(|session| {
                                 let id = session.id;
                                 let selected = self.selected_session == Some(id);
+                                let state = if session.is_running() {
+                                    "计时中"
+                                } else {
+                                    "已暂停"
+                                };
+                                let status = activity_status(
+                                    &session.tag_name,
+                                    &session.title,
+                                    &format!(
+                                        "{} · {}",
+                                        state,
+                                        compact_task_time(session.elapsed_at(self.now))
+                                    ),
+                                );
+                                let help = format!(
+                                    "{}\n{}",
+                                    activity_title(&session.tag_name, &session.title),
+                                    status
+                                );
                                 choice_button(("standalone-task", id as u64), selected, SURFACE, cx)
                                     .w_full()
                                     .h(px(64.))
@@ -783,7 +822,7 @@ impl ForceView {
                                     .border_color(rgb(LINE))
                                     .justify_start()
                                     .flex_shrink_0()
-                                    .tooltip(activity_title(&session.tag_name, &session.title))
+                                    .tooltip(help)
                                     .child(
                                         div()
                                             .w(px(TASK_TEXT_WIDTH))
@@ -813,26 +852,15 @@ impl ForceView {
                                                     .text_color(rgb(INK)),
                                             )
                                             .child(
-                                                single_line(
-                                                    activity_status(
-                                                        &session.tag_name,
-                                                        &session.title,
-                                                        if session.is_running() {
-                                                            "计时中"
-                                                        } else {
-                                                            "已暂停"
-                                                        },
-                                                    ),
-                                                    13.,
-                                                )
-                                                .text_color(rgb(if session.is_running() {
-                                                    INK
-                                                } else {
-                                                    MUTED
-                                                }))
-                                                .when(session.is_running(), |line| {
-                                                    line.font_weight(FontWeight::MEDIUM)
-                                                }),
+                                                single_line(status, 13.)
+                                                    .text_color(rgb(if session.is_running() {
+                                                        INK
+                                                    } else {
+                                                        MUTED
+                                                    }))
+                                                    .when(session.is_running(), |line| {
+                                                        line.font_weight(FontWeight::MEDIUM)
+                                                    }),
                                             ),
                                     )
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1375,6 +1403,10 @@ fn activity_title(activity: &str, description: &str) -> String {
     } else {
         format!("{activity} · {description}")
     }
+}
+
+fn compact_task_time(seconds: i64) -> String {
+    short_time(seconds).replace(' ', "").replace("分钟", "分")
 }
 
 fn activity_status(activity: &str, description: &str, status: &str) -> String {

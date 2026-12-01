@@ -172,7 +172,7 @@ impl ForceView {
                                                 )
                                             } else {
                                                 format!(
-                                                    "{} · 计时 {}",
+                                                    "{} · 专注 {}",
                                                     date.format("%Y年%-m月%-d日"),
                                                     activity_duration(day.seconds)
                                                 )

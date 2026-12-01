@@ -53,6 +53,10 @@ impl ForceView {
         let session = self.active.iter().find(|session| session.is_running())?;
         let id = session.id;
         let title = session.title.clone();
+        let seconds = session.target_seconds.map_or_else(
+            || session.elapsed_at(self.now),
+            |target| (target - session.elapsed_at(self.now)).max(0),
+        );
         Some(
             div()
                 .debug_selector(|| "timer-context".into())
@@ -68,6 +72,15 @@ impl ForceView {
                         .flex_1()
                         .min_w_0()
                         .text_color(rgb(MUTED)),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "timer-context-time".into())
+                        .flex_shrink_0()
+                        .font(timer_font(cx))
+                        .text_size(px(14.))
+                        .text_color(rgb(INK))
+                        .child(clock(seconds)),
                 )
                 .child(
                     outlined_button("return-current-timer")
@@ -189,10 +202,10 @@ impl ForceView {
             .right(px(24.))
             .max_w(px(360.))
             .p(px(12.))
-            .rounded(px(6.))
-            .bg(rgb(SURFACE))
+            .rounded(px(8.))
+            .bg(rgb(INK))
             .border_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(INK))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -202,13 +215,21 @@ impl ForceView {
                     .min_w_0()
                     .text_size(px(14.))
                     .whitespace_normal()
+                    .text_color(rgb(PAPER))
                     .child(message.to_owned()),
             )
             .child(
                 button("dismiss-feedback")
-                    .custom(crate::view::quiet_variant(cx))
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(rgb(INK).into())
+                            .foreground(rgb(PAPER).into())
+                            .border(rgb(INK).into())
+                            .hover(rgb(0x303030).into())
+                            .active(rgb(0x414141).into()),
+                    )
                     .size(px(24.))
-                    .icon(control_icon(IconName::Close, MUTED))
+                    .icon(control_icon(IconName::Close, PAPER))
                     .tooltip("关闭提示")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toast = None;

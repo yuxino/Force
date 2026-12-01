@@ -16,8 +16,8 @@ const DATE_WIDTH: f32 = 106.;
 const ROW_ACTION_WIDTH: f32 = 24.;
 const CLASSES: [(TagClass, &str); 5] = [
     (TagClass::Positive, "正向"),
-    (TagClass::Negative, "负向"),
     (TagClass::Neutral, "中性"),
+    (TagClass::Negative, "负向"),
     (TagClass::Leisure, "休闲"),
     (TagClass::Legacy, "未分类"),
 ];
@@ -282,8 +282,13 @@ impl ForceView {
                                             .children(self.analysis.days.iter().map(|day| {
                                                 let date = day.date;
                                                 let seconds = day.values.focus_seconds;
-                                                let height = CHART_HEIGHT
-                                                    * (seconds as f64 / scale as f64) as f32;
+                                                let height = if seconds > 0 {
+                                                    (CHART_HEIGHT
+                                                        * (seconds as f64 / scale as f64) as f32)
+                                                        .max(2.)
+                                                } else {
+                                                    0.
+                                                };
                                                 let tooltip = format!(
                                                     "{} · 专注 {}",
                                                     date.format("%Y年%-m月%-d日"),

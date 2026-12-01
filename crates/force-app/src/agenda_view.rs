@@ -780,6 +780,7 @@ impl ForceView {
         let running = self.strip_session();
         let minute = Local::now().hour() as u16 * 60 + Local::now().minute() as u16;
         let today = self.agenda.date == Local::now().date_naive();
+        let past = self.agenda.date < Local::now().date_naive();
         let next = self
             .agenda
             .plans
@@ -846,6 +847,7 @@ impl ForceView {
                                 .child(
                                     button("agenda-live-pause")
                                         .debug_selector(|| "agenda-live-pause".into())
+                                        .custom(crate::view::quiet_variant(cx))
                                         .size(px(30.))
                                         .icon(control_icon(
                                             action_icon(if session.is_running() {
@@ -898,7 +900,9 @@ impl ForceView {
                                 .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
                                     format!(
                                         "{}  {}",
-                                        if today && plan.start_minute <= minute {
+                                        if past {
+                                            "未完成"
+                                        } else if today && plan.start_minute <= minute {
                                             "待完成"
                                         } else {
                                             "接下来"
@@ -1667,11 +1671,11 @@ impl ForceView {
                             .gap(px(8.))
                             .when(editable, |row| {
                                 row.child(
-                                    primary_button("agenda-record-edit")
+                                    crate::view::outlined_button("agenda-record-edit")
                                         .debug_selector(|| "agenda-record-edit".into())
                                         .h(px(36.))
                                         .unavailable(self.storage_failed)
-                                        .child(control_label("编辑", PAPER))
+                                        .child(control_label("编辑", INK))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.edit_record(edit.clone(), window, cx)
                                         })),
@@ -1705,6 +1709,7 @@ impl ForceView {
                             })
                             .child(
                                 button("agenda-record-open")
+                                    .custom(crate::view::quiet_variant(cx))
                                     .h(px(36.))
                                     .child(control_label("查看记录", INK))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1733,11 +1738,11 @@ impl ForceView {
                             .flex_wrap()
                             .gap(px(8.))
                             .child(
-                                primary_button("agenda-completion-edit")
+                                crate::view::outlined_button("agenda-completion-edit")
                                     .debug_selector(|| "agenda-completion-edit".into())
                                     .h(px(36.))
                                     .unavailable(self.storage_failed)
-                                    .child(control_label("编辑", PAPER))
+                                    .child(control_label("编辑", INK))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.edit_completion(id, window, cx)
                                     })),
@@ -1824,34 +1829,30 @@ impl ForceView {
                     .gap(px(8.))
                     .when(!moved, |row| {
                         row.child(
-                            primary_button("agenda-plan-start")
-                                .debug_selector(|| "agenda-plan-start".into())
-                                .h(px(36.))
-                                .unavailable(!can_start || self.storage_failed)
-                                .child(control_label(
-                                    "开始计时",
-                                    if can_start && !self.storage_failed {
-                                        0xffffff
-                                    } else {
-                                        MUTED
-                                    },
-                                ))
-                                .tooltip(if self.agenda.date != Local::now().date_naive() {
-                                    "只能开始今天的安排"
-                                } else if done {
-                                    "这次安排已完成"
-                                } else if !task_open {
-                                    "对应任务已完成，请添加新的安排"
-                                } else {
-                                    "开始此任务计时，已有暂停轮次会继续"
-                                })
-                                .on_click(cx.listener(
-                                    move |this, event: &ClickEvent, window, cx| {
-                                        if event.click_count() == 1 {
-                                            this.start_plan_timer(id, window, cx)
-                                        }
-                                    },
-                                )),
+                            crate::control_style::start_button(
+                                "agenda-plan-start",
+                                "开始计时",
+                                action_icon("play").size(px(14.)),
+                                !can_start || self.storage_failed,
+                            )
+                            .debug_selector(|| "agenda-plan-start".into())
+                            .h(px(36.))
+                            .tooltip(if self.agenda.date != Local::now().date_naive() {
+                                "只能开始今天的安排"
+                            } else if done {
+                                "这次安排已完成"
+                            } else if !task_open {
+                                "对应任务已完成，请添加新的安排"
+                            } else {
+                                "开始此任务计时，已有暂停轮次会继续"
+                            })
+                            .on_click(cx.listener(
+                                move |this, event: &ClickEvent, window, cx| {
+                                    if event.click_count() == 1 {
+                                        this.start_plan_timer(id, window, cx)
+                                    }
+                                },
+                            )),
                         )
                         .child(
                             button("agenda-plan-done")
@@ -1891,23 +1892,6 @@ impl ForceView {
                                 })),
                         )
                     })
-                    .child(
-                        button("agenda-plan-delete")
-                            .debug_selector(|| "agenda-plan-delete".into())
-                            .custom(crate::view::quiet_variant(cx))
-                            .size(px(36.))
-                            .unavailable(self.storage_failed)
-                            .icon(control_icon(
-                                action_icon("trash").size(px(14.)),
-                                DESTRUCTIVE,
-                            ))
-                            .tooltip("删除安排，任务与实际记录保留")
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                if event.click_count() == 1 {
-                                    this.delete_plan(id, window, cx)
-                                }
-                            })),
-                    )
                     .when(!done && !moved, |row| {
                         row.child(
                             button("agenda-plan-tomorrow")
@@ -1922,7 +1906,25 @@ impl ForceView {
                                     }
                                 })),
                         )
-                    }),
+                    })
+                    .child(
+                        button("agenda-plan-delete")
+                            .debug_selector(|| "agenda-plan-delete".into())
+                            .custom(crate::view::quiet_variant(cx))
+                            .size(px(36.))
+                            .ml(px(8.))
+                            .unavailable(self.storage_failed)
+                            .icon(control_icon(
+                                action_icon("trash").size(px(14.)),
+                                DESTRUCTIVE,
+                            ))
+                            .tooltip("删除安排，任务与实际记录保留")
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                if event.click_count() == 1 {
+                                    this.delete_plan(id, window, cx)
+                                }
+                            })),
+                    ),
             )
     }
 }
