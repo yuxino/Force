@@ -252,7 +252,7 @@ fn moment_ui_invalid_and_suspended_drafts_survive_navigation_and_window_reopenin
     });
     manager.cx.simulate_keystrokes("secondary-enter");
     settle(&mut manager);
-    manager.click("records-tab");
+    manager.open_records();
     manager.click("global-new-task");
     manager.click("creation-type-moment");
     manager.view.update_in(&mut manager.cx, |view, window, cx| {

@@ -669,6 +669,7 @@ impl ForceView {
         self.agenda.date = origin;
         self.agenda.month = origin.with_day(1).unwrap_or(origin);
         self.agenda.month_overview = true;
+        self.calendar.scale = crate::calendar_timeline::CalendarScale::Month;
         self.agenda.popup_open = true;
         self.agenda.editor_visible = true;
         self.page = Page::Agenda;
@@ -705,6 +706,7 @@ impl ForceView {
         let same_day = day == self.agenda.date;
         self.suspend_agenda_popup(window, cx);
         self.agenda.month_overview = true;
+        self.calendar.scale = crate::calendar_timeline::CalendarScale::Month;
         self.select_agenda_date(day, window, cx);
         if same_day {
             // Same-day selection skips the query refresh; the day view may
@@ -734,6 +736,7 @@ impl ForceView {
     pub(crate) fn open_agenda_timeline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.suspend_agenda_popup(window, cx);
         self.agenda.month_overview = false;
+        self.calendar.scale = crate::calendar_timeline::CalendarScale::Day;
         self.agenda.popup_open = false;
         self.page = Page::Agenda;
         window.focus(&self.focus_handle);
@@ -762,6 +765,7 @@ impl ForceView {
     ) -> bool {
         self.suspend_agenda_popup(window, cx);
         self.agenda.month_overview = true;
+        self.calendar.scale = crate::calendar_timeline::CalendarScale::Month;
         self.clear_agenda_selection();
         true
     }
@@ -968,6 +972,7 @@ impl ForceView {
         self.agenda.editor_visible = true;
         self.agenda.popup_open = true;
         self.agenda.month_overview = true;
+        self.calendar.scale = crate::calendar_timeline::CalendarScale::Month;
         // Entering from another page leaves the month snapshot unloaded, so
         // reload it fully there; on the calendar the day view skips rebuilds
         // and a cached-snapshot rebuild is enough.
@@ -1043,6 +1048,7 @@ impl ForceView {
         self.agenda.editor_visible = true;
         self.agenda.popup_open = true;
         self.agenda.month_overview = true;
+        self.calendar.scale = crate::calendar_timeline::CalendarScale::Month;
         // The day view skips month-grid rebuilds; opening the editor above
         // the overview must show the current grid. From another page the
         // month snapshot is unloaded, so reload it fully instead.
@@ -1324,6 +1330,7 @@ impl ForceView {
             self.agenda.editor_visible = false;
             self.agenda.popup_open = false;
             self.agenda.month_overview = true;
+            self.calendar.scale = crate::calendar_timeline::CalendarScale::Month;
             self.agenda.note_expanded = false;
             self.agenda.draft_origin_date = None;
             self.agenda.original_plan = None;
@@ -1369,7 +1376,7 @@ impl ForceView {
         cx.notify();
     }
 
-    fn clear_agenda_selection(&mut self) {
+    pub(crate) fn clear_agenda_selection(&mut self) {
         self.agenda.selected_plan = None;
         self.agenda.selected_record = None;
         self.agenda.selected_completion = None;

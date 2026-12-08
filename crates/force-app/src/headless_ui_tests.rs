@@ -90,6 +90,11 @@ impl ManagerHarness {
         self.cx.run_until_parked();
     }
 
+    pub(crate) fn open_records(&mut self) {
+        self.click("analysis-tab");
+        self.click("records-tab");
+    }
+
     /// Bring an already rendered control into the outer page viewport using
     /// actual wheel input. The gutter avoids nested list scroll handlers.
     fn reveal_in_page(&mut self, selector: &'static str) {
@@ -284,7 +289,7 @@ fn headless_ui_navigation_and_goal_save_use_real_gpui_events(cx: &mut TestAppCon
     manager.cx.simulate_event(KeyUpEvent {
         keystroke: Keystroke::parse("enter").unwrap(),
     });
-    assert!(manager.page() == Page::Records);
+    assert!(manager.page() == Page::Analysis);
     manager.click("settings-tab");
     assert!(manager.page() == Page::Settings);
     manager.view.update_in(&mut manager.cx, |view, window, cx| {
@@ -310,7 +315,7 @@ fn headless_ui_navigation_and_goal_save_use_real_gpui_events(cx: &mut TestAppCon
         assert_eq!(view.store.as_ref().unwrap().goal_minutes().unwrap(), 75);
         assert!(view.toast.is_none());
     });
-    manager.click("records-tab");
+    manager.open_records();
     assert!(manager.page() == Page::Records);
     manager.click("agenda-tab");
     assert!(manager.page() == Page::Agenda);
@@ -797,7 +802,7 @@ fn headless_ui_activity_days_fit_and_select_records_without_resetting_scroll(
             }
             view.refresh(cx);
         });
-        manager.click("records-tab");
+        manager.open_records();
         let grid = manager.bounds("activity-grid");
         assert_horizontally_inside(grid, manager.bounds("manager-content"));
         let dates = manager.view.read_with(&manager.cx, |view, _| {
@@ -1992,7 +1997,7 @@ fn headless_ui_records_reconcile_cross_day_and_live_rows(cx: &mut TestAppContext
             store.pause(live.id, midnight + 5_060).unwrap();
             view.refresh(cx);
         });
-        manager.click("records-tab");
+        manager.open_records();
         manager.view.read_with(&manager.cx, |view, _| {
             assert_eq!(view.history.len(), 2);
             assert_eq!(view.record_stats.focus_seconds, 3_300);
@@ -2051,7 +2056,7 @@ fn headless_ui_record_class_filter_changes_only_the_list(cx: &mut TestAppContext
             store.finish(b.id, now - 30).unwrap();
             view.refresh(cx);
         });
-        manager.click("records-tab");
+        manager.open_records();
         manager.scroll("records-content", -500.);
         assert!(manager.cx.debug_bounds("record-visible-all-1").is_some());
         assert!(manager.cx.debug_bounds("record-visible-all-2").is_some());
@@ -2181,7 +2186,7 @@ fn headless_ui_browsing_exposes_current_timer_and_switching_preserves_both_tasks
             view.select_session(session.id, window, cx);
             (task.id, session.id)
         });
-        for page in ["records-tab", "settings-tab"] {
+        for page in ["analysis-tab", "settings-tab"] {
             manager.click(page);
             assert_horizontally_inside(
                 manager.bounds("timer-context"),
@@ -3116,7 +3121,7 @@ fn headless_ui_cancelling_or_leaving_duration_edit_preserves_the_saved_target(
     for destination in [
         "cancel-duration",
         "task-row-2",
-        "records-tab",
+        "analysis-tab",
         "global-new-task",
     ] {
         manager.click("edit-duration");
@@ -3371,7 +3376,7 @@ fn headless_ui_tag_editor_keeps_invalid_drafts_visible_across_navigation(cx: &mu
         assert!(view.tag_draft_error(cx).is_some());
         assert_eq!(view.tags.len(), 4);
     });
-    manager.click("records-tab");
+    manager.open_records();
     manager.click("settings-tab");
     manager.view.read_with(&manager.cx, |view, cx| {
         assert!(view.tag_form_open);

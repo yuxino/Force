@@ -9,6 +9,8 @@ mod agenda_popover_view;
 mod agenda_view;
 mod analysis_model;
 mod analysis_view;
+mod calendar_timeline;
+mod calendar_views;
 mod classification_model;
 mod classification_view;
 mod completion_editor_model;
@@ -45,6 +47,8 @@ mod activity_ui_tests;
 mod agenda_ui_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod analysis_ui_tests;
+#[cfg(all(test, feature = "ui-test-support"))]
+mod calendar_views_ui_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod completion_editor_ui_tests;
 #[cfg(all(test, feature = "ui-test-support"))]

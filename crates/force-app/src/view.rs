@@ -116,9 +116,9 @@ impl ForceView {
                 div()
                     .h_full()
                     .w_full()
-                    .max_w(px(976.))
+                    .max_w(px(1200.))
                     .mx_auto()
-                    .px(px(40.))
+                    .px(px(28.))
                     .flex()
                     .items_center()
                     .child(
@@ -128,28 +128,29 @@ impl ForceView {
                     )
                     .child(
                         div()
-                            .ml(px(36.))
+                            .ml(px(32.))
                             .flex()
                             .items_center()
                             .gap(px(8.))
                             .children(
                                 [
                                     ("agenda-tab", "日历", Page::Agenda),
-                                    ("records-tab", "记录", Page::Records),
-                                    ("analysis-tab", "分析", Page::Analysis),
+                                    ("analysis-tab", "统计", Page::Analysis),
                                 ]
                                 .into_iter()
                                 .map(|(id, label, page)| {
-                                    underline_button(id, self.page == page, false, cx)
+                                    let active = self.page == page
+                                        || (page == Page::Analysis && self.page == Page::Records);
+                                    underline_button(id, active, false, cx)
                                         .debug_selector(move || id.into())
                                         .h(px(36.))
                                         .px(px(16.))
-                                        .when(self.page == page, |button| {
+                                        .when(active, |button| {
                                             button.font_weight(FontWeight::SEMIBOLD)
                                         })
                                         .child(control_label(
                                             label,
-                                            if self.page == page { INK } else { MUTED },
+                                            if active { INK } else { MUTED },
                                         ))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             if page == Page::Agenda || this.page != page {
@@ -283,13 +284,44 @@ impl ForceView {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(page_heading(match self.page {
-                                        Page::Agenda => "日历",
-                                        Page::Focus => "计时",
-                                        Page::Records => "记录",
-                                        Page::Settings => "设置",
-                                        Page::Analysis => "分析",
-                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.))
+                                            .when(self.page == Page::Records, |row| {
+                                                row.child(
+                                                    button("records-back-to-analysis")
+                                                        .debug_selector(|| {
+                                                            "records-back-to-analysis".into()
+                                                        })
+                                                        .custom(crate::view::quiet_variant(cx))
+                                                        .h(px(32.))
+                                                        .px(px(8.))
+                                                        .icon(control_icon(
+                                                            IconName::ChevronLeft,
+                                                            MUTED,
+                                                        ))
+                                                        .child(control_label("统计", MUTED))
+                                                        .on_click(cx.listener(
+                                                            |this, _, window, cx| {
+                                                                this.navigate(
+                                                                    Page::Analysis,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                            })
+                                            .child(page_heading(match self.page {
+                                                Page::Agenda => "日历",
+                                                Page::Focus => "计时",
+                                                Page::Records => "记录明细",
+                                                Page::Settings => "设置",
+                                                Page::Analysis => "统计",
+                                            })),
+                                    )
                                     .when(self.page == Page::Analysis, |row| {
                                         row.child(self.analysis_scope_picker(cx))
                                     })
@@ -376,6 +408,21 @@ impl Render for ForceView {
             .text_size(px(14.))
             .flex()
             .flex_col()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.handle_calendar_pointer_move(event, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.handle_calendar_pointer_up(window, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.handle_calendar_pointer_up(window, cx);
+                }),
+            )
             .child(self.panel_navigation(cx))
             .child(self.management_page(compact, window, cx))
             .when_some(

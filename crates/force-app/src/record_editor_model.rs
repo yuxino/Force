@@ -188,6 +188,17 @@ impl RecordEditorState {
     }
 }
 
+#[derive(Clone)]
+enum RecordSwitchTarget {
+    NewEntry,
+    Edit(Session),
+    Range {
+        start: i64,
+        end: i64,
+        description: String,
+    },
+}
+
 impl ForceView {
     pub(crate) fn select_record_activity(
         &mut self,
@@ -225,7 +236,7 @@ impl ForceView {
 
     pub(crate) fn begin_record_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.record_editor.active && self.record_editor.original.is_some() {
-            if self.confirm_record_editor_switch(None, window, cx) {
+            if self.confirm_record_editor_switch(RecordSwitchTarget::NewEntry, window, cx) {
                 return;
             }
             self.record_editor.active = false;
@@ -244,6 +255,40 @@ impl ForceView {
         } else {
             self.clear_creation_seed();
         }
+        self.reveal_record_editor(window, cx);
+    }
+
+    pub(crate) fn begin_record_entry_with_range(
+        &mut self,
+        start: i64,
+        end: i64,
+        description: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.record_editor.active
+            && self.confirm_record_editor_switch(
+                RecordSwitchTarget::Range {
+                    start,
+                    end,
+                    description: description.clone(),
+                },
+                window,
+                cx,
+            )
+        {
+            return;
+        }
+        self.record_editor.active = false;
+        self.clear_creation_seed();
+        self.load_record_editor(None, vec![(start, end)], window, cx);
+        if !description.is_empty() {
+            self.record_editor
+                .description
+                .update(cx, |input, cx| input.set_value(description, window, cx));
+            self.record_editor.baseline = Some(self.record_editor.fields(cx));
+        }
+        self.clear_timeline_selection(window, cx);
         self.reveal_record_editor(window, cx);
     }
 
@@ -272,7 +317,7 @@ impl ForceView {
             self.reveal_record_editor(window, cx);
             return;
         }
-        if self.confirm_record_editor_switch(Some(record.clone()), window, cx) {
+        if self.confirm_record_editor_switch(RecordSwitchTarget::Edit(record.clone()), window, cx) {
             return;
         }
         let snapshot = match self
@@ -298,7 +343,7 @@ impl ForceView {
 
     fn confirm_record_editor_switch(
         &mut self,
-        next_record: Option<Session>,
+        next_target: RecordSwitchTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -329,7 +374,7 @@ impl ForceView {
                             return;
                         }
                         if choice == 0 {
-                            if next_record.is_none() {
+                            if matches!(next_target, RecordSwitchTarget::NewEntry) {
                                 this.clear_creation_seed();
                             }
                             this.focus_record_editor(window, cx);
@@ -340,9 +385,22 @@ impl ForceView {
                         }
                         if choice == 1 || choice == 2 {
                             this.record_editor.active = false;
-                            match next_record {
-                                Some(record) => this.edit_record(record, window, cx),
-                                None => this.begin_record_entry(window, cx),
+                            match next_target {
+                                RecordSwitchTarget::Edit(record) => {
+                                    this.edit_record(record, window, cx)
+                                }
+                                RecordSwitchTarget::NewEntry => this.begin_record_entry(window, cx),
+                                RecordSwitchTarget::Range {
+                                    start,
+                                    end,
+                                    description,
+                                } => this.begin_record_entry_with_range(
+                                    start,
+                                    end,
+                                    description,
+                                    window,
+                                    cx,
+                                ),
                             }
                         }
                     });

@@ -24,27 +24,44 @@ const CLASSES: [(TagClass, &str); 5] = [
 
 impl ForceView {
     pub(crate) fn analysis_scope_picker(&self, cx: &mut Context<Self>) -> Div {
-        div().flex().gap(px(4.)).children(
-            [
-                (AnalysisScope::Timing, "计时", "analysis-scope-timing"),
-                (AnalysisScope::Habits, "坚持", "analysis-scope-habits"),
-            ]
-            .into_iter()
-            .map(|(scope, title, id)| {
-                let selected = self.analysis.scope == scope;
-                choice_button(id, selected, SURFACE, cx)
-                    .debug_selector(move || id.into())
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .children(
+                [
+                    (AnalysisScope::Timing, "计时", "analysis-scope-timing"),
+                    (AnalysisScope::Habits, "坚持", "analysis-scope-habits"),
+                ]
+                .into_iter()
+                .map(|(scope, title, id)| {
+                    let selected = self.analysis.scope == scope;
+                    choice_button(id, selected, SURFACE, cx)
+                        .debug_selector(move || id.into())
+                        .h(px(32.))
+                        .px(px(12.))
+                        .child(control_label(title, if selected { INK } else { MUTED }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.suspend_life_editor(window, cx);
+                            this.analysis.scope = scope;
+                            this.panel_scroll[3].set_offset(point(px(0.), px(0.)));
+                            cx.notify();
+                        }))
+                }),
+            )
+            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(rgb(LINE)))
+            .child(
+                button("records-tab")
+                    .debug_selector(|| "records-tab".into())
+                    .custom(crate::view::quiet_variant(cx))
                     .h(px(32.))
-                    .px(px(12.))
-                    .child(control_label(title, if selected { INK } else { MUTED }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.suspend_life_editor(window, cx);
-                        this.analysis.scope = scope;
-                        this.panel_scroll[3].set_offset(point(px(0.), px(0.)));
-                        cx.notify();
-                    }))
-            }),
-        )
+                    .px(px(10.))
+                    .tooltip("按日搜索记录、随手记及导出 CSV")
+                    .child(control_label("明细与导出", MUTED))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.navigate(crate::model::Page::Records, window, cx);
+                    })),
+            )
     }
 
     pub(crate) fn analysis_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {

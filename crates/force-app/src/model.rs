@@ -73,6 +73,7 @@ pub(crate) struct ForceView {
     pub(crate) time_picker: Entity<crate::time_picker::TimePicker>,
     pub(crate) date_picker: Entity<crate::date_picker::DatePicker>,
     pub(crate) agenda: crate::agenda_model::AgendaState,
+    pub(crate) calendar: crate::calendar_timeline::CalendarViewState,
     pub(crate) moments: crate::moment_model::MomentState,
     pub(crate) task_editor: crate::task_editor_model::TaskDialogState,
     pub(crate) creation_seed: Option<crate::creation::CreationSeed>,
@@ -318,6 +319,7 @@ impl ForceView {
             })
         });
         let agenda = crate::agenda_model::AgendaState::new(window, cx);
+        let calendar = crate::calendar_timeline::CalendarViewState::new(window, cx);
         let moments = crate::moment_model::MomentState::new(window, cx);
         let task_editor = crate::task_editor_model::TaskDialogState::new(window, cx);
         let record_editor = crate::record_editor_model::RecordEditorState::new(window, cx);
@@ -332,6 +334,7 @@ impl ForceView {
         let tag_form_anchor = gpui::ScrollAnchor::for_handle(panel_scroll[2].clone());
         let mut view = Self {
             agenda,
+            calendar,
             moments,
             task_editor,
             creation_seed: None,
@@ -712,6 +715,7 @@ impl ForceView {
                 // refreshes them on entry, so other pages skip the month load.
                 if self.page == Page::Agenda {
                     self.refresh_agenda(cx);
+                    self.refresh_calendar_scale(cx);
                 } else {
                     self.refresh_agenda_plans(cx);
                 }
@@ -2264,6 +2268,12 @@ impl ForceView {
         }
         window.focus(&self.focus_handle);
         self.page = page;
+        if let Some(sel) = self.calendar.selection.as_mut() {
+            sel.dragging = false;
+        }
+        if let Some(sel) = self.calendar.month_selection.as_mut() {
+            sel.dragging = false;
+        }
         self.editing_duration = None;
         self.toast = None;
         self.refresh(cx);
@@ -2311,6 +2321,14 @@ impl ForceView {
             self.suspend_agenda_popup(window, cx);
         } else if self.editing_duration.is_some() {
             self.cancel_duration_edit(window, cx);
+        } else if self.page == Page::Agenda && self.calendar.has_selection() {
+            self.clear_timeline_selection(window, cx);
+        } else if self.page == Page::Agenda
+            && (self.calendar.selected_week_record.is_some()
+                || self.calendar.selected_week_plan.is_some())
+        {
+            self.calendar.clear_week_item_selection();
+            cx.notify();
         } else if self.page == Page::Agenda && !self.agenda.month_overview
             || self.page == Page::Focus
         {
@@ -2618,6 +2636,7 @@ impl ForceView {
         }
         if self.page == Page::Agenda && !self.compact && !self.storage_failed && running {
             self.refresh_agenda_actuals(cx);
+            self.refresh_calendar_live();
         }
         // Idle windows have no second hand: the calendar now-line and life
         // spans move by the minute, and toasts expire on their own schedule.

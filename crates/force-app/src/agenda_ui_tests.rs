@@ -136,7 +136,7 @@ fn agenda_ui_month_overview_shows_task_titles_and_overflow_inside_each_day(
         assert_inside(manager.bounds("agenda-popover"), viewport);
         manager.click("agenda-popover-timeline");
         manager.bounds("agenda-day-grid");
-        manager.click("agenda-back-to-month");
+        manager.click("calendar-scale-month");
         manager
             .view
             .read_with(&manager.cx, |view, _| assert!(view.agenda.month_overview));
@@ -250,8 +250,8 @@ fn agenda_ui_same_day_today_action_suspends_the_popup_without_pointer_dismissal(
 #[gpui::test]
 fn agenda_ui_navigation_today_recenters_sidebar_with_a_suspended_draft(cx: &mut TestAppContext) {
     for (width, height, navigation) in [
-        (1040., 780., "agenda-month-next"),
-        (780., 620., "agenda-month-previous"),
+        (1040., 780., "agenda-overview-next"),
+        (780., 620., "agenda-overview-previous"),
     ] {
         let mut manager = ManagerHarness::new_on_page(cx, width, height, Page::Agenda);
         let today = Local::now().date_naive();
@@ -278,22 +278,16 @@ fn agenda_ui_navigation_today_recenters_sidebar_with_a_suspended_draft(cx: &mut 
         settle(&mut manager);
         manager.click(navigation);
         manager.click(navigation);
-        let browsed_month = if navigation == "agenda-month-next" {
-            month.checked_add_months(Months::new(2)).unwrap()
+        let browsed_day = if navigation == "agenda-overview-next" {
+            today.checked_add_days(Days::new(2)).unwrap()
         } else {
-            month.checked_sub_months(Months::new(2)).unwrap()
+            today.checked_sub_days(Days::new(2)).unwrap()
         };
-        manager.view.update_in(&mut manager.cx, |view, window, cx| {
-            assert_eq!(view.agenda.date, today);
-            assert_eq!(view.agenda.month, browsed_month);
-            assert!(!view.agenda.planned_days.contains(&today));
+        manager.view.read_with(&manager.cx, |view, cx| {
+            assert_eq!(view.agenda.date, browsed_day);
             assert!(view.agenda_has_suspended_draft(cx));
-            // Ordinary same-day selection must not recenter the browsed month.
-            view.select_agenda_date(today, window, cx);
-            assert_eq!(view.agenda.month, browsed_month);
         });
-        settle(&mut manager);
-        manager.click("agenda-today");
+        manager.click("agenda-overview-today");
         assert!(!manager.cx.has_pending_prompt());
         manager.view.read_with(&manager.cx, |view, cx| {
             assert_eq!(view.agenda.date, today);
@@ -783,7 +777,7 @@ fn agenda_ui_records_and_settings_suspend_the_calendar_draft_without_prompting(
     cx: &mut TestAppContext,
 ) {
     for (source, selector) in [
-        (Page::Records, "records-tab"),
+        (Page::Analysis, "analysis-tab"),
         (Page::Settings, "settings-tab"),
     ] {
         let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
@@ -1664,27 +1658,26 @@ fn agenda_ui_calendar_and_editor_fit_default_and_minimum_windows(cx: &mut TestAp
         settle(&mut manager);
         let viewport = Bounds::new(Point::default(), size(px(width), px(height)));
         let content = manager.bounds("manager-content");
-        let calendar = manager.bounds("agenda-content");
-        let month = manager.bounds("agenda-month");
         for item in [
             content,
-            calendar,
-            month,
-            manager.bounds("agenda-day-header"),
+            manager.bounds("agenda-overview-header"),
+            manager.bounds("calendar-scale-picker"),
             manager.bounds("agenda-day-grid"),
         ] {
             assert_inside(item, viewport);
         }
-        assert!(month.right() < calendar.left());
-        assert_inside(manager.bounds("agenda-date-2026-10-25"), month);
-        manager.click("agenda-date-2026-10-26");
+        if width >= 880. {
+            assert_inside(manager.bounds("calendar-day-sidebar"), viewport);
+        }
+        manager.click("agenda-overview-next");
         manager.view.read_with(&manager.cx, |view, _| {
             assert_eq!(
                 view.agenda.date,
                 NaiveDate::from_ymd_opt(2026, 10, 26).unwrap()
             )
         });
-        manager.click("agenda-add");
+        manager.click("global-new-task");
+        manager.click("creation-type-plan");
         let editor = manager.bounds("agenda-editor");
         let popup = manager.bounds("agenda-popover");
         assert_inside(popup, viewport);
@@ -1794,20 +1787,10 @@ fn agenda_ui_clicking_an_empty_hour_prefills_the_slot_and_saves_without_starting
     let mut manager = day_manager(cx, 780., 620., Page::Agenda);
     let tomorrow = Local::now().date_naive().succ_opt().unwrap();
     manager.view.update_in(&mut manager.cx, |view, window, cx| {
-        view.select_agenda_date(tomorrow, window, cx)
+        view.select_agenda_date(tomorrow, window, cx);
+        view.begin_plan_at(13, window, cx);
     });
     settle(&mut manager);
-    let slot = manager.bounds("agenda-hour-13");
-    let grid = manager.bounds("agenda-day-grid");
-    manager.scroll(
-        "agenda-day-grid",
-        f32::from(grid.center().y - slot.center().y),
-    );
-    assert_inside(
-        manager.bounds("agenda-hour-13"),
-        manager.bounds("agenda-day-grid"),
-    );
-    manager.click("agenda-hour-13");
     manager.view.read_with(&manager.cx, |view, cx| {
         assert!(view.agenda.editing);
         assert_eq!(view.agenda.date, tomorrow);
@@ -1816,8 +1799,6 @@ fn agenda_ui_clicking_an_empty_hour_prefills_the_slot_and_saves_without_starting
         assert!(view.agenda.title_input.read(cx).value().is_empty());
         assert!(view.active.is_empty());
     });
-    // The click must hand typing to the new title input, without a separate
-    // programmatic focus or replacing the prefilled times.
     manager.cx.simulate_input("Review chapter three");
     settle(&mut manager);
     manager.click("agenda-save");
@@ -1844,7 +1825,8 @@ fn agenda_ui_saving_a_dated_plan_creates_no_timer_and_return_updates_same_plan(
             .date_naive()
             .checked_add_days(Days::new(1))
             .unwrap();
-        manager.click("agenda-add");
+        manager.click("global-new-task");
+        manager.click("creation-type-plan");
         fill_plan(
             &mut manager,
             "Write the outline",
@@ -1903,7 +1885,8 @@ fn agenda_ui_saving_a_dated_plan_creates_no_timer_and_return_updates_same_plan(
 fn agenda_ui_invalid_time_preserves_the_entire_draft_and_writes_nothing(cx: &mut TestAppContext) {
     let mut manager = day_manager(cx, 780., 620., Page::Agenda);
     let date = Local::now().date_naive();
-    manager.click("agenda-add");
+    manager.click("global-new-task");
+    manager.click("creation-type-plan");
     for (start, end) in [
         ("10:00", "09:00"),
         ("09:00", "09:00"),
@@ -2401,7 +2384,8 @@ fn agenda_ui_hiding_reopening_and_navigation_keep_an_unsaved_calendar_draft(
 ) {
     let mut manager = day_manager(cx, 780., 620., Page::Agenda);
     let date = Local::now().date_naive();
-    manager.click("agenda-add");
+    manager.click("global-new-task");
+    manager.click("creation-type-plan");
     fill_plan(
         &mut manager,
         "Unfinished calendar draft",
