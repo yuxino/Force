@@ -11,7 +11,7 @@ use force_core::{
 };
 use gpui::{
     AppContext as _, Bounds, Context, Entity, Focusable as _, MouseMoveEvent, Pixels, Point,
-    ScrollHandle, Subscription, Window,
+    PromptButton, PromptLevel, ScrollHandle, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -1070,6 +1070,231 @@ impl ForceView {
             cx,
         );
         true
+    }
+
+    pub(crate) fn completed_session_ids_in_range(&self, start: i64, end: i64) -> Vec<i64> {
+        let Some(store) = self.store.as_ref() else {
+            return Vec::new();
+        };
+        store
+            .sessions_overlapping(start, end, self.now)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|session| {
+                session.finished_at.is_some()
+                    && session.intervals.iter().all(|i| i.end.is_some())
+                    && !self.active.iter().any(|a| a.id == session.id)
+                    && session.elapsed_between(start, end, self.now) > 0
+            })
+            .map(|session| session.id)
+            .collect()
+    }
+
+    pub(crate) fn plan_ids_in_dates(&self, first: NaiveDate, last: NaiveDate) -> Vec<i64> {
+        let Some(store) = self.store.as_ref() else {
+            return Vec::new();
+        };
+        let end_exclusive = last.succ_opt().unwrap_or(last);
+        store
+            .plans_between(first, end_exclusive)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|plan| plan.day >= first && plan.day <= last)
+            .map(|plan| plan.id)
+            .collect()
+    }
+
+    pub(crate) fn delete_completed_records_batch(
+        &mut self,
+        ids: Vec<i64>,
+        title: String,
+        detail: String,
+        clear_calendar_selection: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<i64> = ids
+            .into_iter()
+            .filter(|id| !self.active.iter().any(|s| s.id == *id))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let return_focus = window.focused(cx);
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &title,
+            Some(&detail),
+            &[PromptButton::cancel("取消"), PromptButton::new("删除")],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = answer.await;
+            let _ = cx.update(|window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if !this.compact {
+                        window.activate_window();
+                        if let Some(focus) = return_focus.as_ref() {
+                            focus.focus(window);
+                        }
+                    }
+                    if matches!(choice, Ok(1)) {
+                        let mut removed = 0usize;
+                        if this.write(
+                            |store| {
+                                removed = store.delete_completed_sessions(&ids, true)?;
+                                Ok(())
+                            },
+                            cx,
+                        ) {
+                            if this
+                                .record_editor
+                                .original
+                                .as_ref()
+                                .is_some_and(|record| ids.contains(&record.id))
+                            {
+                                this.cancel_record_editor(window, cx);
+                            }
+                            if this
+                                .completed
+                                .as_ref()
+                                .is_some_and(|record| ids.contains(&record.id))
+                            {
+                                this.completed = None;
+                            }
+                            if this.record_details.is_some_and(|id| ids.contains(&id)) {
+                                this.record_details = None;
+                            }
+                            for id in &ids {
+                                this.record_selected_ids.remove(id);
+                            }
+                            if this.record_selected_ids.is_empty() {
+                                this.record_batch_mode = false;
+                            }
+                            if clear_calendar_selection {
+                                this.clear_timeline_selection(window, cx);
+                            }
+                            this.notify(format!("已删除 {removed} 条计时记录。"), cx);
+                        }
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn delete_month_range_records(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(selection) = self
+            .calendar
+            .month_selection
+            .filter(|s| !s.dragging && s.has_multi_day())
+        else {
+            return;
+        };
+        let (first, last) = selection.date_range();
+        let ids = self.completed_session_ids_in_range(day_bounds(first).0, day_bounds(last).1);
+        if ids.is_empty() {
+            return;
+        }
+        let count = ids.len();
+        self.delete_completed_records_batch(
+            ids,
+            format!("删除这 {} 天的 {count} 条计时记录？", selection.dates().len()),
+            format!(
+                "{} – {} 内已完成的计时记录将被永久删除，正在进行的计时和日历安排会保留。此操作无法撤销。",
+                first.format("%-m月%-d日"),
+                last.format("%-m月%-d日")
+            ),
+            true,
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn delete_month_range_plans(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selection) = self
+            .calendar
+            .month_selection
+            .filter(|s| !s.dragging && s.has_multi_day())
+        else {
+            return;
+        };
+        let (first, last) = selection.date_range();
+        let ids = self.plan_ids_in_dates(first, last);
+        if ids.is_empty() {
+            return;
+        }
+        let count = ids.len();
+        let return_focus = window.focused(cx);
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("删除这 {} 天的 {count} 条安排？", selection.dates().len()),
+            Some(&format!(
+                "{} – {} 内的安排将被删除，实际计时记录会保留。",
+                first.format("%-m月%-d日"),
+                last.format("%-m月%-d日")
+            )),
+            &[PromptButton::cancel("取消"), PromptButton::new("删除")],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = answer.await;
+            let _ = cx.update(|window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if !this.compact {
+                        window.activate_window();
+                        if let Some(focus) = return_focus.as_ref() {
+                            focus.focus(window);
+                        }
+                    }
+                    if matches!(choice, Ok(1)) {
+                        let mut removed = 0usize;
+                        if this.write(
+                            |store| {
+                                removed = store.delete_plans(&ids)?;
+                                Ok(())
+                            },
+                            cx,
+                        ) {
+                            this.clear_timeline_selection(window, cx);
+                            this.notify(format!("已删除 {removed} 条安排。"), cx);
+                        }
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn delete_timeline_range_records(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((date, start, end)) = self.calendar.selected_timestamps(self.now) else {
+            return;
+        };
+        let ids = self.completed_session_ids_in_range(start, end);
+        if ids.is_empty() {
+            return;
+        }
+        let count = ids.len();
+        self.delete_completed_records_batch(
+            ids,
+            format!("删除所选时段的 {count} 条计时记录？"),
+            format!(
+                "{} {} 内已完成的计时记录将被永久删除，正在进行的计时会保留。此操作无法撤销。",
+                date.format("%-m月%-d日"),
+                format_time_range(start, end, date)
+            ),
+            true,
+            window,
+            cx,
+        );
     }
 }
 

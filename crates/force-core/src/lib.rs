@@ -612,6 +612,71 @@ impl Store {
         Ok(())
     }
 
+    /// Transactionally deletes multiple completed sessions. Active or paused
+    /// rounds are never deleted. When `remove_orphan_completed_tasks` is true,
+    /// completed tasks that belonged solely to the deleted sessions (with no
+    /// remaining sessions or active calendar plans) are soft-deleted too.
+    pub fn delete_completed_sessions(
+        &mut self,
+        ids: &[i64],
+        remove_orphan_completed_tasks: bool,
+    ) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut deleted = 0usize;
+        let mut candidate_tasks = Vec::new();
+        for &id in ids {
+            let task_id: Option<Option<i64>> = transaction
+                .query_row(
+                    "SELECT task_id FROM sessions WHERE id = ?1 AND finished_at IS NOT NULL",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(task_id) = task_id else {
+                continue;
+            };
+            let removed = transaction.execute(
+                "DELETE FROM sessions WHERE id = ?1 AND finished_at IS NOT NULL",
+                [id],
+            )?;
+            if removed == 1 {
+                deleted += 1;
+                if let Some(tid) = task_id {
+                    candidate_tasks.push(tid);
+                }
+            }
+        }
+        if remove_orphan_completed_tasks {
+            candidate_tasks.sort_unstable();
+            candidate_tasks.dedup();
+            for task_id in candidate_tasks {
+                let remaining_sessions: i64 = transaction.query_row(
+                    "SELECT COUNT(*) FROM sessions WHERE task_id = ?1",
+                    [task_id],
+                    |row| row.get(0),
+                )?;
+                let remaining_plans: i64 = transaction.query_row(
+                    "SELECT COUNT(*) FROM agenda_entries WHERE task_id = ?1 AND deleted = 0",
+                    [task_id],
+                    |row| row.get(0),
+                )?;
+                if remaining_sessions == 0 && remaining_plans == 0 {
+                    transaction.execute(
+                        "UPDATE tasks SET deleted = 1 WHERE id = ?1 AND completed_at IS NOT NULL AND deleted = 0",
+                        [task_id],
+                    )?;
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(deleted)
+    }
+
     pub fn goal_minutes(&self) -> Result<u32> {
         let value: i64 = self.connection.query_row(
             "SELECT goal_minutes FROM preferences WHERE id = 1",

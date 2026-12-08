@@ -132,6 +132,8 @@ pub(crate) struct ForceView {
     pub(crate) record_class_filter: Option<TagClass>,
     pub(crate) record_help_open: bool,
     pub(crate) record_details: Option<i64>,
+    pub(crate) record_batch_mode: bool,
+    pub(crate) record_selected_ids: std::collections::BTreeSet<i64>,
     pub(crate) new_tag_kind: TagKind,
     pub(crate) new_tag_class: TagClass,
     pub(crate) editing_tag: Option<i64>,
@@ -398,6 +400,8 @@ impl ForceView {
             record_class_filter: None,
             record_help_open: false,
             record_details: None,
+            record_batch_mode: false,
+            record_selected_ids: std::collections::BTreeSet::new(),
             new_tag_kind: TagKind::Focus,
             new_tag_class: TagClass::Positive,
             editing_tag: None,
@@ -667,6 +671,11 @@ impl ForceView {
                 {
                     self.record_details = None;
                 }
+                self.record_selected_ids.retain(|id| {
+                    self.history
+                        .iter()
+                        .any(|record| record.id == *id && record.finished_at.is_some())
+                });
                 self.goal = goal;
                 self.today = today;
                 self.record_stats = record_stats;
@@ -768,6 +777,8 @@ impl ForceView {
         }
         self.record_date = date;
         self.record_details = None;
+        self.record_batch_mode = false;
+        self.record_selected_ids.clear();
         // Selecting a heatmap cell keeps the activity grid at the same place.
         self.refresh(cx);
     }

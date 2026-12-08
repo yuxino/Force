@@ -314,6 +314,25 @@ impl Store {
         Ok(())
     }
 
+    /// Transactionally soft-deletes multiple plans without touching recorded intervals.
+    pub fn delete_plans(&mut self, ids: &[i64]) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut deleted = 0usize;
+        for &id in ids {
+            deleted += transaction.execute(
+                "UPDATE agenda_entries SET deleted = 1 WHERE id = ?1 AND deleted = 0",
+                [id],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(deleted)
+    }
+
     /// Actual global task completions for one half-open time range. Callers
     /// supply local-day boundaries; no UTC date is inferred for a local plan.
     pub fn completed_tasks_between(&self, start: i64, end: i64, now: i64) -> Result<Vec<Task>> {

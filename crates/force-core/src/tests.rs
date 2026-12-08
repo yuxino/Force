@@ -895,3 +895,63 @@ fn wal_mode_pairs_with_normal_synchronous_and_commits_survive_reopen() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].elapsed_at(900), 100);
 }
+
+#[test]
+fn batch_delete_completed_sessions_and_plans_protects_running_and_planned_tasks() {
+    let (_directory, mut store) = database();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 6, 15).unwrap();
+    let r1 = store
+        .create_completed_record(
+            "Batch 1",
+            1,
+            &[RecordIntervalEdit {
+                start: 100,
+                end: 200,
+            }],
+            500,
+        )
+        .unwrap();
+    let r2 = store
+        .create_completed_record(
+            "Batch 2",
+            1,
+            &[RecordIntervalEdit {
+                start: 300,
+                end: 400,
+            }],
+            500,
+        )
+        .unwrap();
+    let running = store.start("Still running", 1, 450).unwrap();
+    let plan = store
+        .create_plan(
+            &PlanDraft {
+                task_id: None,
+                title: "Planned work".into(),
+                tag_id: 1,
+                day,
+                start_minute: 540,
+                end_minute: 600,
+                note: String::new(),
+            },
+            500,
+        )
+        .unwrap();
+
+    // Deleting r1, r2 and attempting to include the running session must delete only r1 and r2,
+    // remove their orphan completed tasks, and preserve the running session & unrelated plan.
+    let removed = store
+        .delete_completed_sessions(&[r1.id, r2.id, running.id], true)
+        .unwrap();
+    assert_eq!(removed, 2);
+    assert_eq!(store.active_sessions().unwrap().len(), 1);
+    assert_eq!(store.active_sessions().unwrap()[0].id, running.id);
+    assert!(store.sessions().unwrap().is_empty());
+    let remaining_tasks = store.tasks(500).unwrap();
+    assert!(!remaining_tasks.iter().any(|t| Some(t.id) == r1.task_id));
+    assert!(!remaining_tasks.iter().any(|t| Some(t.id) == r2.task_id));
+    assert!(remaining_tasks.iter().any(|t| t.id == plan.task_id));
+
+    assert_eq!(store.delete_plans(&[plan.id]).unwrap(), 1);
+    assert!(store.plans_for_day(day).unwrap().is_empty());
+}

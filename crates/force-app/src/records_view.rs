@@ -7,9 +7,9 @@ use crate::{
     label::single_line,
     model::{ForceView, day_bounds},
     view::{
-        ControlState, INK, LINE, MUTED, SURFACE, button, choice_button, clock, compact_time,
-        control_icon, control_label, field, record_detail, record_timestamp, section_heading,
-        session_times, short_time, timer_font,
+        ControlState, DESTRUCTIVE, INK, LINE, MUTED, PAPER, SURFACE, button, choice_button, clock,
+        compact_time, control_icon, control_label, field, record_detail, record_timestamp,
+        section_heading, session_times, short_time, timer_font,
     },
 };
 
@@ -105,6 +105,16 @@ impl ForceView {
             .collect();
         // Every row clips the same day; resolve the timezone bounds once.
         let bounds = day_bounds(self.record_date);
+        let deletable_ids: Vec<i64> = records
+            .iter()
+            .filter(|s| s.finished_at.is_some() && !self.active.iter().any(|a| a.id == s.id))
+            .map(|s| s.id)
+            .collect();
+        let selected_count = deletable_ids
+            .iter()
+            .filter(|id| self.record_selected_ids.contains(id))
+            .count();
+        let all_selected = !deletable_ids.is_empty() && selected_count == deletable_ids.len();
 
         div()
             .debug_selector(|| "records-content".into())
@@ -167,7 +177,90 @@ impl ForceView {
                             .child(div().min_w_0().flex().items_center().gap(px(12.))
                                 .child(div().text_size(px(14.)).text_color(rgb(MUTED))
                                     .child(if query.is_empty() && self.record_class_filter.is_none() { format!("{} 条计时记录", self.history.len()) }
-                                        else { format!("匹配 {} 条计时记录", records.len()) })))
+                                        else { format!("匹配 {} 条计时记录", records.len()) }))
+                                .when(!deletable_ids.is_empty() && !self.record_batch_mode, |row| {
+                                    row.child(
+                                        button("record-batch-toggle")
+                                            .debug_selector(|| "record-batch-toggle".into())
+                                            .custom(crate::view::quiet_variant(cx))
+                                            .h(px(30.))
+                                            .px(px(8.))
+                                            .child(control_label("批量选择", MUTED))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.record_batch_mode = true;
+                                                this.record_selected_ids.clear();
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
+                                .when(self.record_batch_mode, |row| {
+                                    let all_ids = deletable_ids.clone();
+                                    let delete_ids: Vec<i64> = deletable_ids
+                                        .iter()
+                                        .copied()
+                                        .filter(|id| self.record_selected_ids.contains(id))
+                                        .collect();
+                                    row.child(
+                                        button("record-batch-select-all")
+                                            .debug_selector(|| "record-batch-select-all".into())
+                                            .custom(crate::view::quiet_variant(cx))
+                                            .h(px(30.))
+                                            .px(px(8.))
+                                            .child(control_label(
+                                                if all_selected { "取消全选" } else { "全选" },
+                                                INK,
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if all_selected {
+                                                    this.record_selected_ids.clear();
+                                                } else {
+                                                    this.record_selected_ids =
+                                                        all_ids.iter().copied().collect();
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        button("record-batch-delete")
+                                            .debug_selector(|| "record-batch-delete".into())
+                                            .custom(crate::view::quiet_variant(cx))
+                                            .h(px(30.))
+                                            .px(px(8.))
+                                            .unavailable(delete_ids.is_empty())
+                                            .child(control_label(
+                                                format!("删除所选（{selected_count}）"),
+                                                if delete_ids.is_empty() {
+                                                    MUTED
+                                                } else {
+                                                    DESTRUCTIVE
+                                                },
+                                            ))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                let count = delete_ids.len();
+                                                this.delete_completed_records_batch(
+                                                    delete_ids.clone(),
+                                                    format!("删除选中的 {count} 条计时记录？"),
+                                                    "这些已完成的计时记录（包括跨日部分）将被永久删除，统计会更新。此操作无法撤销。".to_owned(),
+                                                    false,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                    .child(
+                                        button("record-batch-done")
+                                            .debug_selector(|| "record-batch-done".into())
+                                            .custom(crate::view::quiet_variant(cx))
+                                            .h(px(30.))
+                                            .px(px(8.))
+                                            .child(control_label("完成", MUTED))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.record_batch_mode = false;
+                                                this.record_selected_ids.clear();
+                                                cx.notify();
+                                            })),
+                                    )
+                                }))
                             .child(
                                 div().flex().items_center().gap(px(8.)).flex_shrink_0()
                                     .when(self.record_moments.is_empty(), |row| {
@@ -429,6 +522,47 @@ impl ForceView {
                             .flex()
                             .items_start()
                             .gap(px(8.))
+                            .when(
+                                self.record_batch_mode && session.finished_at.is_some(),
+                                |row| {
+                                    let checked = self.record_selected_ids.contains(&id);
+                                    row.child(
+                                        button(("record-select", id as u64))
+                                            .debug_selector(move || format!("record-select-{id}"))
+                                            .custom(crate::view::quiet_variant(cx))
+                                            .size(px(28.))
+                                            .flex_shrink_0()
+                                            .child(
+                                                div()
+                                                    .size(px(16.))
+                                                    .rounded(px(4.))
+                                                    .border_1()
+                                                    .border_color(rgb(if checked {
+                                                        INK
+                                                    } else {
+                                                        MUTED
+                                                    }))
+                                                    .bg(rgb(if checked { INK } else { PAPER }))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .when(checked, |box_el| {
+                                                        box_el.child(control_icon(
+                                                            Icon::new(IconName::Check)
+                                                                .size(px(11.)),
+                                                            PAPER,
+                                                        ))
+                                                    }),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if !this.record_selected_ids.remove(&id) {
+                                                    this.record_selected_ids.insert(id);
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                },
+                            )
                             .child(
                                 choice_button(("record-details", id as u64), expanded, SURFACE, cx)
                                     .debug_selector(move || format!("record-details-{id}"))

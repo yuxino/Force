@@ -375,4 +375,90 @@ fn month_view_drag_across_days_records_past_range_and_plans_future_range(cx: &mu
         assert!(view.agenda.popup_open);
         assert_eq!(view.agenda.date, single_day);
     });
+
+    // Close day popup, drag across day_start..day_end again, and batch-delete all 3 records at once.
+    manager.click("agenda-popover-close");
+    manager
+        .cx
+        .simulate_mouse_down(start_pos, MouseButton::Left, Modifiers::default());
+    settle(&mut manager);
+    manager
+        .cx
+        .simulate_mouse_move(end_pos, Some(MouseButton::Left), Modifiers::default());
+    settle(&mut manager);
+    manager
+        .cx
+        .simulate_mouse_up(end_pos, MouseButton::Left, Modifiers::default());
+    settle(&mut manager);
+    assert!(
+        manager
+            .cx
+            .debug_bounds("month-range-delete-records")
+            .is_some()
+    );
+    manager.click("month-range-delete-records");
+    assert!(manager.cx.has_pending_prompt());
+    manager.cx.simulate_prompt_answer("删除");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(!view.calendar.has_selection());
+        assert!(view.store.as_ref().unwrap().sessions().unwrap().is_empty());
+        assert!(
+            view.agenda
+                .month_days
+                .get(&day_start)
+                .is_none_or(Vec::is_empty)
+        );
+    });
+}
+
+#[gpui::test]
+fn records_list_batch_select_deletes_multiple_completed_records(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Records);
+    let yesterday = Local::now()
+        .date_naive()
+        .checked_sub_days(Days::new(1))
+        .unwrap();
+    let tag_id = manager.view.read_with(&manager.cx, |view, _| {
+        view.tags
+            .iter()
+            .find(|tag| tag.kind == TagKind::Focus)
+            .unwrap()
+            .id
+    });
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let now = Local::now().timestamp();
+        let store = view.store.as_mut().unwrap();
+        let (s1, e1) = slot_bounds(yesterday, 18, TimelineStep::HalfHour);
+        let (s2, e2) = slot_bounds(yesterday, 20, TimelineStep::HalfHour);
+        store
+            .create_completed_record(
+                "记录一",
+                tag_id,
+                &[force_core::RecordIntervalEdit { start: s1, end: e1 }],
+                now,
+            )
+            .unwrap();
+        store
+            .create_completed_record(
+                "记录二",
+                tag_id,
+                &[force_core::RecordIntervalEdit { start: s2, end: e2 }],
+                now,
+            )
+            .unwrap();
+        view.select_record_date(yesterday, cx);
+    });
+    settle(&mut manager);
+
+    manager.click("record-batch-toggle");
+    manager.click("record-batch-select-all");
+    manager.click("record-batch-delete");
+    assert!(manager.cx.has_pending_prompt());
+    manager.cx.simulate_prompt_answer("删除");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(view.history.is_empty());
+        assert!(!view.record_batch_mode);
+    });
 }

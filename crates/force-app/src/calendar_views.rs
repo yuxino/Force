@@ -2059,6 +2059,7 @@ impl ForceView {
             .iter()
             .filter(|tag| tag.kind == TagKind::Focus)
             .collect();
+        let existing_record_count = self.completed_session_ids_in_range(start, end).len();
         div()
             .debug_selector(|| "calendar-quick-record-bar".into())
             .p(px(14.))
@@ -2150,7 +2151,27 @@ impl ForceView {
                     .border_t_1()
                     .border_color(rgb(LINE))
                     .flex()
-                    .justify_end()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(if existing_record_count > 0 {
+                        button("timeline-delete-records")
+                            .debug_selector(|| "timeline-delete-records".into())
+                            .custom(quiet_variant(cx))
+                            .h(px(28.))
+                            .px(px(8.))
+                            .icon(control_icon(action_icon("trash"), DESTRUCTIVE))
+                            .child(control_label(
+                                format!("删除 {existing_record_count} 条记录"),
+                                DESTRUCTIVE,
+                            ))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.delete_timeline_range_records(window, cx);
+                            }))
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
                     .child(
                         button("timeline-fine-tune")
                             .debug_selector(|| "timeline-fine-tune".into())
@@ -2179,6 +2200,7 @@ impl ForceView {
             .iter()
             .filter(|tag| tag.kind == TagKind::Focus)
             .collect();
+        let existing_record_count = self.completed_session_ids_in_range(start, end).len();
         let panel_width = 460.0_f32.min(f32::from(window.viewport_size().width) - 48.);
         let panel = div()
             .id("calendar-quick-record-bar")
@@ -2260,16 +2282,40 @@ impl ForceView {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.))
                     .child(
-                        button("timeline-fine-tune")
-                            .debug_selector(|| "timeline-fine-tune".into())
-                            .custom(quiet_variant(cx))
-                            .h(px(30.))
-                            .px(px(8.))
-                            .child(control_label("微调精确分钟", MUTED))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_record_editor_from_timeline(window, cx);
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                button("timeline-fine-tune")
+                                    .debug_selector(|| "timeline-fine-tune".into())
+                                    .custom(quiet_variant(cx))
+                                    .h(px(30.))
+                                    .px(px(8.))
+                                    .child(control_label("微调精确分钟", MUTED))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_record_editor_from_timeline(window, cx);
+                                    })),
+                            )
+                            .when(existing_record_count > 0, |row| {
+                                row.child(
+                                    button("timeline-delete-records")
+                                        .debug_selector(|| "timeline-delete-records".into())
+                                        .custom(quiet_variant(cx))
+                                        .h(px(30.))
+                                        .px(px(8.))
+                                        .icon(control_icon(action_icon("trash"), DESTRUCTIVE))
+                                        .child(control_label(
+                                            format!("删除 {existing_record_count} 条记录"),
+                                            DESTRUCTIVE,
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.delete_timeline_range_records(window, cx);
+                                        })),
+                                )
+                            }),
                     )
                     .child(
                         button("timeline-cancel-footer")
@@ -2557,6 +2603,10 @@ impl ForceView {
             .iter()
             .filter(|tag| tag.kind == TagKind::Focus)
             .collect();
+        let existing_records = self
+            .completed_session_ids_in_range(day_bounds(first).0, day_bounds(last).1)
+            .len();
+        let existing_plans = self.plan_ids_in_dates(first, last).len();
         let panel_width = 480.0_f32.min(f32::from(window.viewport_size().width) - 48.);
 
         let panel = div()
@@ -2750,7 +2800,50 @@ impl ForceView {
                     .border_t_1()
                     .border_color(rgb(LINE))
                     .flex()
-                    .justify_end()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .when(existing_records > 0, |row| {
+                                row.child(
+                                    button("month-range-delete-records")
+                                        .debug_selector(|| "month-range-delete-records".into())
+                                        .custom(quiet_variant(cx))
+                                        .h(px(30.))
+                                        .px(px(8.))
+                                        .icon(control_icon(action_icon("trash"), DESTRUCTIVE))
+                                        .child(control_label(
+                                            format!("删除 {existing_records} 条记录"),
+                                            DESTRUCTIVE,
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.delete_month_range_records(window, cx);
+                                        })),
+                                )
+                            })
+                            .when(existing_plans > 0, |row| {
+                                row.child(
+                                    button("month-range-delete-plans")
+                                        .debug_selector(|| "month-range-delete-plans".into())
+                                        .custom(quiet_variant(cx))
+                                        .h(px(30.))
+                                        .px(px(8.))
+                                        .icon(control_icon(action_icon("trash"), DESTRUCTIVE))
+                                        .child(control_label(
+                                            format!("删除 {existing_plans} 条安排"),
+                                            DESTRUCTIVE,
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.delete_month_range_plans(window, cx);
+                                        })),
+                                )
+                            }),
+                    )
                     .child(
                         button("month-range-cancel-footer")
                             .custom(quiet_variant(cx))
