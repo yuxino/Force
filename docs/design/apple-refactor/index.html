@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Force — iOS 毛玻璃重构预览</title>
+<style>
+:root {
+  --ink: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #8e8e93;
+  --line: rgba(60,60,67,.12);
+  --control: rgba(60,60,67,.22);
+  --paper: #ffffff;
+  --sidebar: rgba(247,247,249,.90);
+  --surface: #f2f2f7;
+  --hover: rgba(118,118,128,.10);
+  --selected: rgba(118,118,128,.16);
+  --accent: #1d1d1f;
+  --accent-strong: #111113;
+  --danger: #b3261e;
+  --radius: 10px;
+  --shadow-menu: 0 24px 64px rgba(0,0,0,.16), 0 2px 10px rgba(0,0,0,.08);
+  --shadow-sheet: 0 34px 100px rgba(0,0,0,.22), 0 4px 20px rgba(0,0,0,.10);
+}
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body {
+  background:
+    radial-gradient(90% 80% at 8% 15%, #e8ecf3 0, transparent 48%),
+    radial-gradient(90% 80% at 92% 85%, #e6e8ee 0, transparent 50%),
+    #f2f3f6;
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  font-size: 13px; line-height: 1.4; -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.sm { width: 14px; height: 14px; }
+.tabular { font-variant-numeric: tabular-nums; }
+.ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muted { color: var(--muted); }
+.strong { font-weight: 600; }
+
+#app { width: 100vw; height: 100vh; display: flex; background: transparent; position: relative; overflow: hidden; }
+
+/* Sidebar */
+.sidebar { width: 208px; flex: none; background: linear-gradient(180deg, #f8f9fc 0%, #eef0f5 100%); border-right: 1px solid rgba(60,60,67,.10); display: flex; flex-direction: column; padding-bottom: 8px; }
+.brand { height: 56px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 18px; }
+.brand img { width: 88px; height: 18px; object-fit: contain; }
+.brand-mark { display: none; width: 28px; height: 28px; border-radius: 8px; background: #1d1d1f; color: white; align-items: center; justify-content: center; font-weight: 700; font-size: 17px; letter-spacing: -.04em; }
+.nav { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 0; }
+.nav-item { height: 36px; width: 100%; border-radius: 10px; padding: 0 10px; display: flex; align-items: center; gap: 9px; color: #3f3f44; font-size: 13.5px; text-align: left; }
+.nav-item svg { color: var(--muted); }
+.nav-item:hover { background: var(--hover); }
+.nav-item.active { background: linear-gradient(180deg, #ededf2, #dfe0e6); box-shadow: inset 0 1px 0 rgba(255,255,255,.55); color: var(--ink); font-weight: 600; }
+.nav-item.active svg { color: var(--ink); }
+.nav-label { flex: 1; min-width: 0; }
+.nav-count { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.sidebar-spacer { flex: 1; }
+.sidebar-session { margin: 0 8px 8px; background: linear-gradient(180deg, #ffffff, #f5f6fa); border: 1px solid rgba(60,60,67,.10); border-radius: 14px; min-height: 60px; display: flex; align-items: stretch; overflow: hidden; box-shadow: 0 3px 12px rgba(0,0,0,.055), 0 1px 2px rgba(0,0,0,.04); }
+.session-open { flex: 1; min-width: 0; text-align: left; padding: 8px 6px 8px 10px; }
+.session-meta { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.session-dot { width: 6px; height: 6px; border-radius: 99px; background: var(--accent); }
+.session-time { color: var(--ink); font-weight: 600; font-size: 13px; margin-left: 2px; }
+.session-title { margin-top: 2px; font-size: 12.5px; font-weight: 500; }
+.session-pause { width: 32px; border-left: 1px solid var(--line); color: var(--muted); display: grid; place-items: center; flex: none; }
+.session-pause:hover { background: var(--hover); color: var(--ink); }
+.sidebar-bottom { border-top: 1px solid var(--line); padding: 6px 8px 0; display: flex; flex-direction: column; gap: 2px; }
+
+/* Main */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; border-radius: 22px 0 0 22px; overflow: hidden; background: linear-gradient(180deg, #ffffff 0%, #f2f3f7 100%); box-shadow: -10px 0 28px rgba(24,28,38,.07); }
+.toolbar { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 32px; border-bottom: 1px solid var(--line); background: transparent; }
+.toolbar-title { font-size: 20px; line-height: 1.2; font-weight: 600; letter-spacing: -.015em; }
+.toolbar-context { font-size: 13px; color: var(--muted); margin-left: 2px; align-self: center; }
+.toolbar-spacer { flex: 1; min-width: 12px; }
+.toolbar-link { height: 30px; padding: 0 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.toolbar-link:hover { background: var(--hover); color: var(--ink); }
+.new-wrap { position: relative; }
+.new-btn { height: 34px; padding: 0 13px; border-radius: 11px; background: linear-gradient(180deg, #2f2f33, #18181a); color: #fff; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; box-shadow: 0 3px 10px rgba(0,0,0,.14), inset 0 1px 0 rgba(255,255,255,.12); }
+.new-btn:hover { background: linear-gradient(180deg, #3b3b40, #242427); }
+.new-btn .caret { margin-left: 1px; opacity: .76; }
+.new-menu { position: absolute; right: 0; top: 41px; width: 260px; background: linear-gradient(180deg, #ffffff, #f7f8fb); border: 1px solid rgba(60,60,67,.12); border-radius: 18px; padding: 7px; box-shadow: var(--shadow-menu); z-index: 40; }
+.menu-item { width: 100%; height: 48px; border-radius: 11px; display: flex; align-items: center; gap: 10px; padding: 0 9px; text-align: left; }
+.menu-item:hover { background: var(--hover); color: var(--ink); }
+.menu-icon { width: 28px; height: 28px; border-radius: 7px; background: var(--surface); display: grid; place-items: center; color: var(--ink); flex: none; }
+.menu-item:hover .menu-icon { background: var(--selected); color: var(--ink); }
+.menu-copy { flex: 1; min-width: 0; }
+.menu-title { font-size: 13.5px; font-weight: 500; }
+.menu-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.menu-key { color: var(--faint); font-size: 12px; }
+
+.content { flex: 1; min-height: 0; overflow: hidden; padding: 22px 32px 30px; display: flex; flex-direction: column; }
+.content.narrow { padding: 18px 24px 22px; }
+
+/* Shared controls */
+.btn { height: 36px; padding: 0 13px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 500; border: 1px solid transparent; font-size: 13.5px; }
+.btn.primary { background: linear-gradient(180deg, #2f2f33, #18181a); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
+.btn.primary:hover { background: linear-gradient(180deg, #3b3b40, #242427); }
+.btn.outline { background: #fff; border-color: var(--control); }
+.btn.outline:hover { background: var(--hover); }
+.btn.quiet { color: var(--muted); }
+.btn.quiet:hover { background: var(--hover); color: var(--ink); }
+.btn.lg { height: 40px; padding: 0 16px; }
+.icon-btn { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 6px; color: var(--muted); }
+.icon-btn:hover { background: var(--hover); color: var(--ink); }
+.field { height: 36px; border-radius: 10px; border: 1px solid var(--control); background: linear-gradient(180deg, #ffffff, #f6f7fa); padding: 0 10px; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.field.filled { color: var(--ink); }
+.segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: 10px; background: rgba(118,118,128,.12); }
+.segmented button { height: 27px; min-width: 42px; padding: 0 11px; border-radius: 8px; color: var(--muted); font-size: 12.5px; }
+.segmented button.active { background: linear-gradient(180deg, #fff, #f7f7fa); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 500; }
+
+/* Today */
+.summary { flex: none; padding-bottom: 18px; }
+.summary-top { display: flex; justify-content: space-between; align-items: baseline; }
+.summary-date { font-size: 13px; font-weight: 600; }
+.summary-goal { font-size: 12px; color: var(--muted); }
+.summary-main { margin-top: 7px; display: flex; align-items: baseline; gap: 8px; }
+.summary-label { font-size: 13px; color: var(--muted); margin-right: 2px; }
+.summary-value { font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+.summary-fraction { font-size: 12.5px; color: var(--muted); }
+.progress { height: 3px; border-radius: 99px; background: #e9e9ed; overflow: hidden; margin-top: 10px; }
+.progress > span { display: block; height: 100%; width: 28%; background: var(--accent); border-radius: inherit; }
+.focus-grid { flex: 1; min-height: 0; display: flex; gap: 32px; }
+.focus-operation { flex: 1; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.state-label { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+.state-dot { width: 7px; height: 7px; border-radius: 99px; background: var(--accent); }
+.op-title { margin-top: 9px; font-size: 26px; font-weight: 600; letter-spacing: -.025em; line-height: 1.25; }
+.activity { margin-top: 7px; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+.activity-dot { width: 7px; height: 7px; border-radius: 99px; background: #5f8f73; }
+.timer-box { margin-top: 24px; }
+.timer-cap { font-size: 12.5px; color: var(--muted); }
+.timer { margin-top: 2px; font-size: 82px; line-height: 1.02; font-weight: 500; letter-spacing: -.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timer-sub { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.op-actions { display: flex; gap: 8px; margin-top: 22px; }
+.focus-hint { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+.task-panel { width: 240px; flex: none; min-height: 0; display: flex; flex-direction: column; }
+.task-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 8px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+.task-head span:last-child { color: var(--muted); font-weight: 400; }
+.task-list { display: flex; flex-direction: column; padding-top: 5px; }
+.task-row { min-height: 61px; padding: 9px 8px; border-radius: 8px; text-align: left; }
+.task-row:hover { background: #f6f6f8; }
+.task-row.selected { background: var(--selected); }
+.task-title { font-size: 13.5px; font-weight: 500; }
+.task-meta { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 12px; color: var(--muted); }
+.task-row.running .task-meta { color: var(--ink); font-weight: 500; }
+.task-row.running .task-dot { background: var(--accent); }
+
+/* Calendar */
+.cal-toolbar { height: 40px; flex: none; display: flex; align-items: center; gap: 16px; }
+.cal-title { font-size: 22px; font-weight: 600; letter-spacing: -.025em; }
+.cal-subtitle { font-size: 12.5px; color: var(--muted); }
+.cal-spacer { flex: 1; }
+.nav-pill { height: 30px; border: 1px solid #dadade; border-radius: 8px; background: #fff; display: inline-flex; align-items: center; overflow: hidden; }
+.nav-pill button { height: 28px; padding: 0 9px; display: grid; place-items: center; color: var(--ink); font-size: 12.5px; }
+.nav-pill button:hover { background: var(--hover); }
+.nav-pill .divider { width: 1px; height: 14px; background: var(--line); }
+.week-head { display: grid; grid-template-columns: repeat(7, 1fr); padding: 15px 0 7px; font-size: 12px; color: var(--muted); }
+.week-head span { padding-left: 8px; }
+.month { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, 1fr); grid-auto-rows: minmax(0, 1fr); border-top: 1px solid var(--line); border-left: 1px solid var(--line); border-radius: 0 0 12px 12px; overflow: hidden; }
+.day-cell { min-width: 0; min-height: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 5px 6px 4px; overflow: hidden; background: rgba(255,255,255,.55); display: flex; flex-direction: column; gap: 2px; }
+.day-cell:hover { background: #f8f8fa; }
+.day-cell.outside { background: rgba(242,242,247,.45); color: var(--faint); }
+.day-head { height: 21px; display: flex; align-items: center; gap: 4px; flex: none; }
+.day-num { width: 21px; height: 21px; display: grid; place-items: center; border-radius: 99px; font-size: 12px; font-weight: 500; flex: none; }
+.day-cell.today .day-num { background: var(--accent); color: #fff; font-weight: 600; }
+.day-total { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+.event-line { height: 17px; display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11px; line-height: 1.25; }
+.event-line .mark { width: 2px; height: 11px; border-radius: 2px; background: #5f8f73; flex: none; }
+.event-line .event-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-line .event-state { font-size: 10px; color: var(--muted); flex: none; }
+.event-line.plan .event-title { color: var(--ink); }
+.event-line.plan .event-state { color: var(--inspector-muted, #6e6e73); }
+.more { font-size: 10.5px; color: var(--muted); padding-left: 7px; }
+
+/* Records */
+.record-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.date-nav { display: flex; align-items: center; gap: 5px; }
+.date-label { font-size: 18px; font-weight: 600; letter-spacing: -.015em; margin: 0 5px; }
+.weekday { color: var(--muted); font-size: 12.5px; }
+.record-total { display: flex; align-items: baseline; gap: 7px; }
+.record-total strong { font-size: 21px; font-weight: 600; letter-spacing: -.02em; }
+.record-total span { font-size: 12px; color: var(--muted); }
+.record-tools { display: flex; align-items: center; gap: 10px; padding: 12px 0 8px; }
+.record-count { font-size: 12.5px; color: var(--muted); flex: 1; }
+.search { height: 34px; width: 238px; border-radius: 10px; border: 1px solid var(--control); display: flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--faint); background: rgba(255,255,255,.72); }
+.filter-btn { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; background: rgba(255,255,255,.55); }
+.record-row { display: flex; align-items: flex-start; gap: 16px; padding: 14px 2px; border-bottom: 1px solid var(--line); }
+.record-main { flex: 1; min-width: 0; }
+.record-title { font-size: 13.5px; font-weight: 500; }
+.record-meta { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.record-dot { width: 6px; height: 6px; border-radius: 99px; flex: none; }
+.record-duration { font-size: 13px; font-weight: 500; white-space: nowrap; }
+.record-chevron { color: var(--faint); margin-top: 2px; }
+.section-head { margin-top: 18px; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.moment-row { display: flex; gap: 14px; padding: 12px 2px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.moment-time { width: 38px; flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Analysis */
+.analysis-summary { display: flex; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.metric { flex: 1; padding: 16px 0 16px 18px; border-left: 1px solid var(--line); }
+.metric:first-child { border-left: 0; padding-left: 0; }
+.metric-label { font-size: 12px; color: var(--muted); }
+.metric-value { font-size: 23px; font-weight: 600; margin-top: 5px; letter-spacing: -.02em; }
+.chart-block { margin-top: 18px; }
+.block-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.block-title { font-size: 15px; font-weight: 600; }
+.block-sub { font-size: 12px; color: var(--muted); }
+.chart { height: 150px; border-bottom: 1px solid var(--line); display: flex; align-items: end; gap: 5px; padding: 10px 8px 0; background: repeating-linear-gradient(to bottom, transparent 0, transparent 48px, #f0f0f2 48px, #f0f0f2 49px); }
+.bar { flex: 1; min-width: 3px; border-radius: 2px 2px 0 0; background: #88a797; opacity: .82; }
+.bar.b2 { background: #aaa; }
+.bar.b3 { background: #b28f66; }
+.chart-axis { display: flex; justify-content: space-between; padding: 5px 8px 0; color: var(--faint); font-size: 10.5px; }
+.legend { display: flex; justify-content: flex-end; gap: 12px; font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; }
+.lg-dot { width: 6px; height: 6px; border-radius: 99px; }
+.table-head, .table-row { display: grid; grid-template-columns: 128px 110px 1fr 24px; gap: 16px; align-items: center; }
+.table-head { font-size: 12px; color: var(--muted); padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+.table-row { min-height: 46px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.table-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.composition { height: 5px; border-radius: 99px; background: #e8e8ec; display: flex; overflow: hidden; gap: 1px; }
+.composition span { height: 100%; background: #86a695; }
+.composition span:nth-child(2) { background: #b28f66; }
+
+/* Settings */
+.settings-grid { display: flex; gap: 32px; align-items: flex-start; }
+.settings-col { width: 280px; flex: none; display: flex; flex-direction: column; gap: 22px; }
+.settings-col.flex { flex: 1; width: auto; min-width: 0; }
+.set-title { font-size: 14px; font-weight: 600; margin: 0 3px 7px; }
+.group { border: 1px solid rgba(60,60,67,.10); border-radius: 15px; background: linear-gradient(180deg, #ffffff, #fafafc); overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.025); }
+.set-row { min-height: 52px; padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
+.set-row:last-child { border-bottom: 0; }
+.set-row.small { min-height: 42px; padding: 6px 12px; }
+.set-copy strong { display: block; font-size: 13px; font-weight: 500; }
+.set-copy span { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.switch { width: 36px; height: 22px; border-radius: 99px; background: #d7d7dc; position: relative; flex: none; }
+.switch::after { content: ""; width: 18px; height: 18px; border-radius: 99px; background: white; position: absolute; left: 2px; top: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.22); }
+.switch.on { background: var(--accent); }
+.switch.on::after { left: 16px; }
+.small-field { width: 72px; height: 30px; border: 1px solid var(--control); border-radius: 9px; display: grid; place-items: center; font-size: 12.5px; background: rgba(255,255,255,.75); }
+.tag-row { min-height: 40px; padding: 6px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.tag-row:last-child { border-bottom: 0; }
+.tag-dot { width: 7px; height: 7px; border-radius: 99px; flex: none; }
+.tag-class { color: var(--muted); font-size: 11.5px; flex: 1; }
+.plus-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 12.5px; font-weight: 500; }
+
+/* Modal */
+.overlay { position: absolute; inset: 0; background: rgba(0,0,0,.18); display: flex; align-items: center; justify-content: center; z-index: 60; }
+.sheet { width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 76px); background: linear-gradient(180deg, #ffffff, #f6f7fa); border: 1px solid rgba(60,60,67,.12); border-radius: 22px; box-shadow: var(--shadow-sheet); padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.sheet-head { display: flex; align-items: center; gap: 8px; }
+.sheet-title { flex: 1; font-size: 18px; font-weight: 600; letter-spacing: -.015em; }
+.form-row { display: flex; flex-direction: column; gap: 6px; }
+.form-label { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.form-field { height: 38px; display: flex; align-items: center; padding: 0 10px; border: 1px solid var(--control); border-radius: 10px; background: rgba(255,255,255,.72); font-size: 13px; }
+.form-field.placeholder { color: var(--faint); }
+.form-line { display: flex; align-items: center; gap: 8px; }
+.form-hint { font-size: 12px; color: var(--muted); }
+.form-footer { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; margin-top: 2px; }
+.inline-form { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; max-width: 420px; }
+
+/* narrow window: rail sidebar */
+@media (max-width: 959px) {
+  .sidebar { width: 64px; padding-bottom: 6px; }
+  .brand { padding: 0; justify-content: center; }
+  .brand img, .nav-label, .nav-count, .sidebar-session .session-copy, .settings-label, .sidebar-bottom .nav-label { display: none; }
+  .brand-mark { display: flex; }
+  .nav { padding: 5px 9px 0; align-items: center; }
+  .nav-item { width: 40px; padding: 0; justify-content: center; }
+  .sidebar-session { margin: 0 9px 6px; min-height: 46px; border-radius: 9px; }
+  .session-open { padding: 0; display: flex; align-items: center; justify-content: center; }
+  .session-meta { display: none; }
+  .session-title { display: none; }
+  .session-open::after { content: "◷"; font-size: 18px; line-height: 1; color: var(--muted); }
+  .session-pause { width: 25px; }
+  .sidebar-bottom { padding: 5px 9px 0; align-items: center; }
+  .sidebar-bottom .nav-item { width: 40px; padding: 0; justify-content: center; }
+  .toolbar { padding: 0 24px; }
+  .content { padding: 18px 24px 22px; }
+  .summary { padding-bottom: 14px; }
+  .timer { font-size: 66px; }
+  .focus-grid { gap: 24px; }
+  .task-panel { width: 220px; }
+  .cal-toolbar { gap: 8px; }
+  .cal-subtitle { display: none; }
+  .segmented button { min-width: 34px; padding: 0 8px; }
+  .day-cell { padding: 4px 4px 3px; }
+  .event-line { font-size: 10px; gap: 3px; }
+  .event-line .event-state { display: none; }
+  .day-total { display: none; }
+  .week-head span { padding-left: 5px; font-size: 11px; }
+  .settings-grid { gap: 20px; }
+  .settings-col { width: 240px; }
+  .search { width: 190px; }
+  .analysis-summary .metric { padding-left: 10px; }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const PAGES = ['today','calendar','records','analysis','settings'];
+const params = new URLSearchParams(location.search);
+const page = params.get('page') || 'today';
+const dialog = params.get('dialog') || '';
+const menu = params.get('menu') === '1';
+
+const icons = {
+  today: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3.5v3M16 3.5v3M3.5 10h17M8 14h8"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3.5v3M16 3.5v3M3.5 10h17"/>',
+  records: '<path d="M5 6.5h14M5 12h14M5 17.5h9"/><circle cx="3" cy="6.5" r=".7" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r=".7" fill="currentColor" stroke="none"/><circle cx="3" cy="17.5" r=".7" fill="currentColor" stroke="none"/>',
+  analysis: '<path d="M4 19V5M4 19h16"/><rect x="7" y="12" width="2.5" height="4.5" rx=".8"/><rect x="11.5" y="8" width="2.5" height="8.5" rx=".8"/><rect x="16" y="5.5" width="2.5" height="11" rx=".8"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-2.6V20a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L7.6 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 6.5 14h-.2v-2.6h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6v-.2h2.6v.2a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v2.6h-.2a1.7 1.7 0 0 0-1.6 1Z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  chevronLeft: '<path d="m14.5 6-6 6 6 6"/>',
+  chevronRight: '<path d="m9.5 6 6 6-6 6"/>',
+  pause: '<path d="M9 6v12M15 6v12"/>',
+  play: '<path d="m8 5 11 7-11 7V5Z"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="1"/>',
+  export: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
+  filter: '<path d="M4 7h16M7 12h10M10 17h4"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  task: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 2.5 2.5L16 9"/>',
+  plan: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3.5v3M16 3.5v3M3.5 10h17"/>',
+  record: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/>',
+  note: '<path d="M5 4.5h14v10l-4 4H5v-14Z"/><path d="M15 18.5v-4h4M8 9h7M8 12h4"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/>',
+};
+function ico(name, cls='') { return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || ''}</svg>`; }
+
+function sidebar() {
+  return `
+  <aside class="sidebar" aria-label="导航">
+    <div class="brand"><img src="../../../assets/wordmark.png" alt="FORCE"><span class="brand-mark">F</span></div>
+    <nav class="nav">
+      <button class="nav-item ${page==='today'?'active':''}" data-page="today" title="今天">${ico('today')}<span class="nav-label">今天</span><span class="nav-count">3</span></button>
+      <button class="nav-item ${page==='calendar'?'active':''}" data-page="calendar" title="日历">${ico('calendar')}<span class="nav-label">日历</span></button>
+      <button class="nav-item ${page==='records'?'active':''}" data-page="records" title="记录">${ico('records')}<span class="nav-label">记录</span></button>
+      <button class="nav-item ${page==='analysis'?'active':''}" data-page="analysis" title="分析">${ico('analysis')}<span class="nav-label">分析</span></button>
+    </nav>
+    <div class="sidebar-spacer"></div>
+    <div class="sidebar-session" title="《人类简史》第 3 章 · 计时中 12:46">
+      <button class="session-open" data-page="today">
+        <div class="session-meta"><span class="session-dot"></span><span>计时中</span><span class="session-time tabular">12:46</span></div>
+        <div class="session-title ellipsis">《人类简史》第 3 章</div>
+      </button>
+      <button class="session-pause" title="暂停计时">${ico('pause','sm')}</button>
+    </div>
+    <div class="sidebar-bottom">
+      <button class="nav-item ${page==='settings'?'active':''}" data-page="settings" title="设置">${ico('settings')}<span class="nav-label settings-label">设置</span></button>
+    </div>
+  </aside>`;
+}
+
+function toolbar() {
+  const titles = {today:'今天',calendar:'日历',records:'记录',analysis:'分析',settings:'设置'};
+  let left = `<div class="toolbar-title">${titles[page]}</div>`;
+  if (page === 'today') left += `<div class="toolbar-context">12 月 14 日 · 周一</div>`;
+  if (page === 'calendar') left += `<div class="toolbar-context">安排与回看</div>`;
+  let right = '';
+  if (page === 'records') right += `<button class="toolbar-link">${ico('export','sm')}导出 CSV</button>`;
+  if (page !== 'settings') right += `<div class="new-wrap"><button class="new-btn" aria-label="新建">${ico('plus','sm')}新建${ico('chevronDown','sm caret')}</button>${menu ? newMenu() : ''}</div>`;
+  return `<header class="toolbar">${left}<div class="toolbar-spacer"></div>${right}</header>`;
+}
+
+function newMenu() {
+  const items = [
+    ['task', '新任务', '在“今天”里写下要做的事', '⌘N'],
+    ['plan', '安排日程', '把一段时间留给一件事', ''],
+    ['record', '补记时间', '补上已经完成的投入', ''],
+    ['note', '随手记', '记下一个时刻', ''],
+  ];
+  return `<div class="new-menu" role="menu">${items.map(([icon,title,sub,key])=>`
+    <button class="menu-item" role="menuitem">
+      <span class="menu-icon">${ico(icon,'sm')}</span>
+      <span class="menu-copy"><div class="menu-title">${title}</div><div class="menu-sub">${sub}</div></span>
+      <span class="menu-key">${key}</span>
+    </button>`).join('')}</div>`;
+}
+
+function todayPage() {
+  const tasks = [
+    ['力量训练','运动','未开始','未开始 · 运动',''],
+    ['《人类简史》第 3 章','阅读','已暂停 · 13 分','selected paused'],
+    ['整理本周复盘','工作','已暂停 · 20 分','paused'],
+    ['回复设计反馈','沟通','未开始',''],
+  ];
+  return `<main class="content">
+    <section class="summary">
+      <div class="summary-top"><span class="summary-date">12月14日 周一</span><span class="summary-goal">目标 5 小时</span></div>
+      <div class="summary-main"><span class="summary-label">今日专注</span><span class="summary-value tabular">1 小时 24 分</span><span class="summary-fraction">/ 5 小时</span></div>
+      <div class="progress"><span></span></div>
+    </section>
+    <div class="focus-grid">
+      <section class="focus-operation">
+        <div class="state-label"><span class="state-dot"></span>已暂停</div>
+        <h1 class="op-title">《人类简史》第 3 章</h1>
+        <div class="activity"><span class="activity-dot"></span>阅读</div>
+        <div class="timer-box">
+          <div class="timer-cap">已用时间</div>
+          <div class="timer">13:53</div>
+          <div class="timer-sub">再次继续会沿用这一段的已用时间。</div>
+        </div>
+        <div class="op-actions"><button class="btn primary lg">${ico('play','sm')}继续</button><button class="btn outline lg">${ico('stop','sm')}结束计时</button></div>
+        <div class="focus-hint">结束计时会保存这一段，不会自动完成整个任务。</div>
+      </section>
+      <aside class="task-panel">
+        <div class="task-head"><span>任务</span><span>4</span></div>
+        <div class="task-list">${tasks.map(([title,act,meta,cls],i)=>`<button class="task-row ${cls}"><div class="task-title ellipsis">${title}</div><div class="task-meta"><span class="task-dot" style="width:6px;height:6px;border-radius:99px;background:#b7b7bc"></span>${act} · ${meta}</div></button>`).join('')}</div>
+      </aside>
+    </div>
+  </main>`;
+}
+
+function calCell(day, outside='', total='', events=[], today=false) {
+  return `<div class="day-cell ${outside} ${today?'today':''}">
+    <div class="day-head"><span class="day-num">${day}</span><span class="day-total">${total}</span></div>
+    ${events.map(([title,state,color,extra=''])=>`<div class="event-line ${extra}"><span class="mark" style="background:${color}"></span><span class="event-title">${title}</span><span class="event-state">${state}</span></div>`).join('')}
+  </div>`;
+}
+function calendarPage() {
+  const cells = [];
+  cells.push(calCell(30,'outside'));
+  for (let d=1; d<=30; d++) {
+    const isToday = d===14;
+    if (d===14) cells.push(calCell(d,'', '1时24分', [['《人类简史》…','计时','#5f8f73'],['阅读《人类简史》','记录','#5f8f73'],['整理本周复盘','记录','#8d7fb0'],['回复设计反馈','待办','#8c8c8c','plan']], true));
+    else if (d===15) cells.push(calCell(d,'', '2时15分', [['写给明天的三…','记录','#5f8f73'],['整理下周计划','待办','#8c8c8c','plan']]));
+    else if (d===16) cells.push(calCell(d,'', '46分', [['论文精读：注…','记录','#a66b6b']]));
+    else if (d===17) cells.push(calCell(d,'', '1时30分', [['写给明天的三…','记录','#5f8f73'],['清理收件箱','完成','#8c8c8c','plan']]));
+    else if (d===18) cells.push(calCell(d,'', '2时32分', [['晚饭后散步','记录','#b38a5b'],['回复设计反馈','待办','#8c8c8c','plan']]));
+    else cells.push(calCell(d,'', '', []));
+  }
+  cells.push(calCell(1,'outside')); cells.push(calCell(2,'outside')); cells.push(calCell(3,'outside')); cells.push(calCell(4,'outside')); cells.push(calCell(5,'outside')); cells.push(calCell(6,'outside')); cells.push(calCell(7,'outside')); cells.push(calCell(8,'outside')); cells.push(calCell(9,'outside')); cells.push(calCell(10,'outside')); cells.push(calCell(11,'outside')); cells.push(calCell(12,'outside'));
+  return `<main class="content">
+    <div class="cal-toolbar">
+      <div class="cal-title">2026年12月</div><span class="cal-subtitle">专注 18 小时 16 分</span>
+      <div class="cal-spacer"></div>
+      <div class="segmented" role="group" aria-label="日历视图"><button>日</button><button>周</button><button class="active">月</button><button>年</button></div>
+      <div class="nav-pill"><button title="上个月">${ico('chevronLeft','sm')}</button><span class="divider"></span><button>今天</button><span class="divider"></span><button title="下个月">${ico('chevronRight','sm')}</button></div>
+    </div>
+    <div class="week-head"><span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span><span>周六</span><span>周日</span></div>
+    <div class="month">${cells.slice(0,35).join('')}</div>
+  </main>`;
+}
+
+function recordsPage() {
+  const rows = [
+    ['《人类简史》第 3 章','阅读','13:59–现在','计时中','18 分','#5f8f73'],
+    ['整理本周复盘','写作','09:30–09:54','已暂停','24 分','#8d7fb0'],
+    ['《人类简史》第 2 章','阅读','07:30–08:35','记录','1 小时 5 分','#5f8f73'],
+  ];
+  return `<main class="content">
+    <div class="record-head">
+      <div class="date-nav"><button class="icon-btn">${ico('chevronLeft','sm')}</button><span class="date-label">12月14日</span><span class="weekday">周一</span><button class="icon-btn">${ico('chevronRight','sm')}</button></div>
+      <div class="record-total"><strong class="tabular">1 小时 48 分</strong><span>今日专注</span></div>
+    </div>
+    <div class="record-tools"><div class="record-count">3 条计时记录</div><button class="filter-btn">${ico('filter','sm')}全部分类</button><div class="search">${ico('search','sm')}搜索这一天</div></div>
+    ${rows.map(([title,act,time,state,dur,color])=>`<div class="record-row"><div class="record-main"><div class="record-title">${title}</div><div class="record-meta"><span class="record-dot" style="background:${color}"></span>${act} · ${time} · ${state}</div></div><div class="record-duration tabular">${dur}</div><span class="record-chevron">${ico('chevronDown','sm')}</span></div>`).join('')}
+    <div class="section-head">时刻</div>
+    <div class="moment-row"><span class="moment-time">13:20</span><span>午休后注意力不错，先把最难的一章读完了。</span></div>
+  </main>`;
+}
+
+function analysisPage() {
+  const heights = [15,12,32,22,24,38,30,18,12,38,22,24,32,14,10,28,22,36,30,26,12,30,32,44,38];
+  const bars = heights.map((h,i)=>`<span class="bar ${i%7===3?'b2':i%11===5?'b3':''}" style="height:${h*2.6}px"></span>`).join('');
+  const rows = [['今天 12月14日 周一','01:48:00',56,28],['12月13日 周日','01:07:00',22,50],['12月12日 周六','01:00:00',30,20],['12月11日 周五','00:42:00',15,45]];
+  return `<main class="content">
+    <section class="analysis-summary">
+      <div class="metric"><div class="metric-label">专注时长</div><div class="metric-value tabular">31 小时 43 分</div></div>
+      <div class="metric"><div class="metric-label">日均专注</div><div class="metric-value tabular">1 小时 3 分</div></div>
+      <div class="metric"><div class="metric-label">活跃天数</div><div class="metric-value tabular">25 天</div></div>
+    </section>
+    <section class="chart-block">
+      <div class="block-head"><div class="block-title">每日专注</div><span class="block-sub">11 月 15 日 – 12 月 14 日</span><div class="cal-spacer"></div><div class="segmented"><button>7 天</button><button class="active">30 天</button><button>90 天</button></div></div>
+      <div class="chart">${bars}</div><div class="chart-axis"><span>11/15</span><span>11/29</span><span>12/14</span></div>
+      <div class="legend"><span><i class="lg-dot" style="background:#88a797"></i>正向</span><span><i class="lg-dot" style="background:#aaa"></i>中性</span><span><i class="lg-dot" style="background:#b28f66"></i>休闲</span><span><i class="lg-dot" style="background:#a66b6b"></i>负向</span></div>
+    </section>
+    <section class="chart-block" style="margin-top:8px">
+      <div class="block-head"><div class="block-title">每日构成</div><span class="block-sub">点击一天查看分类</span></div>
+      <div class="table-head"><span>日期</span><span class="num">专注</span><span>投入构成</span><span></span></div>
+      ${rows.map(([date,dur,a,b])=>`<div class="table-row"><span>${date}</span><span class="num">${dur}</span><span class="composition"><span style="width:${a}%"></span><span style="width:${b}%"></span></span><span class="muted">${ico('chevronDown','sm')}</span></div>`).join('')}
+    </section>
+  </main>`;
+}
+
+function settingsPage() {
+  const tags = [['阅读','正向','#5f8f73'],['写作','正向','#8d7fb0'],['运动','休闲','#b28f66'],['沟通','中性','#8a8a8e'],['整理','中性','#8a8a8e'],['浏览','负向','#a66b6b']];
+  return `<main class="content">
+    <div class="settings-grid">
+      <div class="settings-col">
+        <div><div class="set-title">计时</div><div class="group">
+          <div class="set-row"><div class="set-copy"><strong>猫钟始终置顶</strong><span>显示在其他窗口上方</span></div><button class="switch on" aria-label="猫钟始终置顶"></button></div>
+          <div class="set-row"><div class="set-copy"><strong>倒计时结束时响铃</strong><span>到点后播放提示音</span></div><button class="switch on" aria-label="倒计时提示音"></button></div>
+          <div class="set-row"><div class="set-copy"><strong>每日目标</strong><span>用于今天和目标进度</span></div><div class="form-line"><div class="small-field tabular">120</div><span class="muted">分钟</span></div></div>
+        </div></div>
+        <div><div class="set-title">应用</div><div class="group">
+          <div class="set-row"><div class="set-copy"><strong>Force 0.2.0</strong><span>本地优先的桌面日历与计时器</span></div><button class="btn outline" style="height:30px">检查更新…</button></div>
+          <div class="set-row"><div class="set-copy"><strong>本地数据</strong><span>所有记录只保存在这台设备上</span></div><button class="btn outline" style="height:30px">${ico('folder','sm')}打开文件夹</button></div>
+          <div class="set-row"><div class="set-copy"><strong>退出 Force</strong><span>计时状态会保留，下次打开继续</span></div><button class="btn quiet" style="color:var(--danger)">退出</button></div>
+        </div></div>
+      </div>
+      <div class="settings-col flex">
+        <div><div class="set-title" style="display:flex;align-items:center;justify-content:space-between">活动 <button class="plus-link">${ico('plus','sm')}新活动</button></div><div class="group">
+          ${tags.map(([name,cls,color])=>`<div class="tag-row"><span class="tag-dot" style="background:${color}"></span><span style="flex:1">${name}</span><span class="tag-class">${cls}</span><button class="icon-btn">${ico('edit','sm')}</button></div>`).join('')}
+        </div></div>
+        <div><div class="set-title">专注分类</div><div class="group"><div class="set-row small"><div class="set-copy"><span>正向、中性、负向计入专注；休闲与未分类不计入。</span></div></div></div></div>
+      </div>
+    </div>
+  </main>`;
+}
+
+function modal() {
+  if (dialog === 'plan') return `<div class="overlay"><section class="sheet" role="dialog" aria-label="安排日程">
+    <div class="sheet-head"><div class="sheet-title">安排日程</div><button class="icon-btn" aria-label="关闭">${ico('close','sm')}</button></div>
+    <div class="form-row"><div class="form-label">做什么</div><div class="form-field placeholder">选择或输入事项</div></div>
+    <div class="form-row"><div class="form-label">日期与时间</div><div class="form-line"><div class="form-field" style="flex:1">2026-12-14</div><div class="form-field" style="flex:1">09:00</div><span>–</span><div class="form-field" style="flex:1">10:30</div></div></div>
+    <div class="form-row"><div class="form-label">活动</div><div class="form-field">阅读</div></div>
+    <div class="form-row"><div class="form-label">备注</div><div class="form-field placeholder">补充说明（可选）</div></div>
+    <div class="form-hint">安排只占日历，不计入专注时长。</div>
+    <div class="form-footer"><button class="btn outline">取消</button><button class="btn primary">添加安排</button></div>
+  </section></div>`;
+  if (dialog === 'newtask') return `<div class="overlay"><section class="sheet" role="dialog" aria-label="安排任务">
+  </section></div>`;
+  return '';
+}
+
+function render() {
+  const content = page === 'today' ? todayPage() : page === 'calendar' ? calendarPage() : page === 'records' ? recordsPage() : page === 'analysis' ? analysisPage() : settingsPage();
+  document.getElementById('app').innerHTML = sidebar() + `<div class="main">${toolbar()}${content}${modal()}</div>`;
+  document.querySelectorAll('[data-page]').forEach((el) => el.addEventListener('click', () => {
+    location.search = `?page=${el.dataset.page}`;
+  }));
+}
+render();
+</script>
+</body>
+</html>

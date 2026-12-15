@@ -1,0 +1,320 @@
+use chrono::{Days, Local};
+use force_core::LifeKind;
+use gpui::{TestAppContext, px};
+
+use crate::{headless_ui_tests::ManagerHarness, model::Page};
+
+fn settle(manager: &mut ManagerHarness) {
+    manager.cx.update(|window, _| window.refresh());
+    manager.cx.run_until_parked();
+}
+
+#[gpui::test]
+fn countdown_page_adds_an_entry_with_validation(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Countdown);
+    assert!(manager.cx.debug_bounds("countdown-empty").is_some());
+    assert!(manager.page() == Page::Countdown);
+    manager.click("countdown-add");
+    assert!(manager.cx.debug_bounds("countdown-editor").is_some());
+    manager.click("save-countdown");
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(view.countdown_editor.visible);
+        assert!(view.countdown_editor.error.is_some());
+        assert!(view.countdown_items.is_empty());
+    });
+    let target = Local::now().date_naive() + Days::new(12);
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.countdown_editor.title_input.update(cx, |input, cx| {
+            input.set_value("示例考试（预计）", window, cx)
+        });
+        view.countdown_editor.date_input.update(cx, |input, cx| {
+            input.set_value(target.format("%Y-%m-%d").to_string(), window, cx)
+        });
+        view.countdown_editor.note_input.update(cx, |input, cx| {
+            input.set_value("记得打印准考证", window, cx)
+        });
+    });
+    settle(&mut manager);
+    manager.click("save-countdown");
+    let id = manager.view.read_with(&manager.cx, |view, _| {
+        assert!(!view.countdown_editor.visible);
+        assert_eq!(view.countdown_items.len(), 1);
+        let item = &view.countdown_items[0];
+        assert_eq!(item.title, "示例考试（预计）");
+        assert_eq!(item.target_date, target);
+        assert_eq!(item.note, "记得打印准考证");
+        item.id
+    });
+    settle(&mut manager);
+    assert!(manager.cx.debug_bounds("countdown-card-0").is_some());
+    let days_selector: &'static str = Box::leak(format!("countdown-days-{id}").into_boxed_str());
+    assert!(manager.cx.debug_bounds(days_selector).is_some());
+    let edit_selector: &'static str = Box::leak(format!("countdown-edit-{id}").into_boxed_str());
+    manager.click(edit_selector);
+    assert!(manager.cx.debug_bounds("countdown-editor").is_some());
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.countdown_editor
+            .title_input
+            .update(cx, |input, cx| input.set_value("示例考试", window, cx));
+    });
+    settle(&mut manager);
+    manager.click("save-countdown");
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert_eq!(view.countdown_items[0].title, "示例考试");
+    });
+}
+
+#[gpui::test]
+fn countdown_delete_uses_confirmation(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Countdown);
+    let id = manager.view.update(&mut manager.cx, |view, cx| {
+        let id = view
+            .store
+            .as_mut()
+            .unwrap()
+            .create_countdown(
+                "示例旅行（预计）",
+                Local::now().date_naive() + Days::new(30),
+                "",
+                view.now,
+            )
+            .unwrap()
+            .id;
+        view.refresh(cx);
+        id
+    });
+    settle(&mut manager);
+    let selector: &'static str = Box::leak(format!("countdown-delete-{id}").into_boxed_str());
+    manager.click(selector);
+    assert!(manager.cx.has_pending_prompt());
+    manager.cx.simulate_prompt_answer("取消");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert_eq!(view.countdown_items.len(), 1);
+    });
+    manager.click(selector);
+    assert!(manager.cx.has_pending_prompt());
+    manager.cx.simulate_prompt_answer("删除");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(view.countdown_items.is_empty());
+        assert!(!view.countdown_editor.visible);
+    });
+}
+
+#[gpui::test]
+fn daily_prompt_asks_once_checks_a_habit_and_remembers_today(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Agenda);
+    let (countdown_id, habit_id) = manager.view.update(&mut manager.cx, |view, cx| {
+        let (countdown_id, habit_id) = {
+            let store = view.store.as_mut().unwrap();
+            let countdown = store
+                .create_countdown(
+                    "示例旅行（预计）",
+                    Local::now().date_naive() + Days::new(95),
+                    "",
+                    view.now,
+                )
+                .unwrap();
+            let habit = store.create_life_habit("阅读").unwrap();
+            (countdown.id, habit)
+        };
+        view.refresh(cx);
+        view.refresh_life(cx);
+        (countdown_id, habit_id)
+    });
+    manager.view.update(&mut manager.cx, |view, cx| {
+        view.maybe_show_daily_prompt(cx);
+        assert!(view.daily_prompt.visible);
+    });
+    settle(&mut manager);
+    assert!(manager.cx.debug_bounds("daily-prompt").is_some());
+    let countdown_selector: &'static str =
+        Box::leak(format!("daily-countdown-{countdown_id}").into_boxed_str());
+    let habit_selector: &'static str =
+        Box::leak(format!("daily-habit-{habit_id}").into_boxed_str());
+    let check_selector: &'static str =
+        Box::leak(format!("daily-habit-check-{habit_id}").into_boxed_str());
+    assert!(manager.cx.debug_bounds(countdown_selector).is_some());
+    assert!(manager.cx.debug_bounds(habit_selector).is_some());
+    manager.click(check_selector);
+    manager.view.read_with(&manager.cx, |view, _| {
+        let today = Local::now().date_naive();
+        let item = view
+            .life
+            .board
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|item| item.id == habit_id)
+            .unwrap();
+        assert_eq!(item.kind, LifeKind::CheckIn);
+        assert!(item.check_in_days().iter().any(|entry| entry.day == today));
+        assert_eq!(item.check_in_summary(today).streak_days, 1);
+        assert!(view.daily_prompt.visible);
+    });
+    manager.click("daily-prompt-close");
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(!view.daily_prompt.visible);
+    });
+    let marker = manager
+        .view
+        .read_with(&manager.cx, |view, _| view.data_dir.clone())
+        .join("daily_prompt.txt");
+    assert_eq!(
+        std::fs::read_to_string(marker).unwrap().trim(),
+        Local::now().date_naive().format("%Y-%m-%d").to_string()
+    );
+    manager.view.update(&mut manager.cx, |view, cx| {
+        view.maybe_show_daily_prompt(cx);
+        assert!(!view.daily_prompt.visible);
+    });
+}
+
+#[gpui::test]
+fn habits_page_checks_in_today_and_exposes_history_actions(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Habits);
+    let habit_id = manager.view.update(&mut manager.cx, |view, cx| {
+        let id = view
+            .store
+            .as_mut()
+            .unwrap()
+            .create_life_habit("喝水")
+            .unwrap();
+        view.refresh(cx);
+        view.refresh_life(cx);
+        id
+    });
+    settle(&mut manager);
+    assert!(manager.cx.debug_bounds("habits-panel").is_some());
+    assert!(manager.cx.debug_bounds("habit-row-0").is_some());
+    let check_selector: &'static str =
+        Box::leak(format!("habit-check-{habit_id}").into_boxed_str());
+    manager.click(check_selector);
+    manager.view.read_with(&manager.cx, |view, _| {
+        let today = Local::now().date_naive();
+        let item = &view.life.board.as_ref().unwrap().items[0];
+        assert!(item.check_in_days().iter().any(|entry| entry.day == today));
+    });
+    let edit_selector: &'static str = Box::leak(format!("habit-edit-{habit_id}").into_boxed_str());
+    manager.click(edit_selector);
+    assert!(manager.cx.debug_bounds("life-editor").is_some());
+    manager.click("life-cancel");
+    let backfill_selector: &'static str =
+        Box::leak(format!("habit-backfill-{habit_id}").into_boxed_str());
+    manager.click(backfill_selector);
+    assert!(manager.cx.debug_bounds("life-editor").is_some());
+    manager.click("life-cancel");
+    manager.click("habit-add");
+    assert!(manager.cx.debug_bounds("life-editor").is_some());
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert_eq!(view.life.name.read(cx).value(), "");
+        assert!(view.life.add_kind == LifeKind::CheckIn);
+    });
+    manager.click("life-cancel");
+    // The same check-in is visible on today's calendar cell.
+    manager.click("agenda-tab");
+    let today = Local::now().date_naive();
+    let marker: &'static str =
+        Box::leak(format!("agenda-month-check-in-{today}-{habit_id}").into_boxed_str());
+    assert!(manager.cx.debug_bounds(marker).is_some());
+}
+
+#[gpui::test]
+fn habit_week_label_stays_on_one_line_without_squeezing_the_day_pills(cx: &mut TestAppContext) {
+    for (width, height) in [(1040., 780.), (780., 620.)] {
+        let mut manager = ManagerHarness::new_on_page(cx, width, height, Page::Habits);
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.store
+                .as_mut()
+                .unwrap()
+                .create_life_habit("喝水")
+                .unwrap();
+            view.refresh(cx);
+            view.refresh_life(cx);
+        });
+        settle(&mut manager);
+        let viewport = manager.bounds("manager-viewport");
+        let row = manager.bounds("habit-row-0");
+        let label = manager.bounds("habit-week-label-0");
+        assert!(
+            row.left() >= viewport.left() - px(1.),
+            "{width}x{height}: {row:?}"
+        );
+        assert!(
+            row.right() <= viewport.right() + px(1.),
+            "{width}x{height}: {row:?}"
+        );
+        // One 16-point line; a wrapped label would be twice as tall.
+        assert!(
+            label.size.height <= px(17.),
+            "{width}x{height}: label wrapped: {label:?}"
+        );
+        assert!(label.size.width >= px(34.), "{width}x{height}: {label:?}");
+        let mut previous_right = label.right();
+        for offset in 0..7 {
+            let selector: &'static str =
+                Box::leak(format!("habit-day-0-{offset}").into_boxed_str());
+            let pill = manager.bounds(selector);
+            assert_eq!(
+                pill.size,
+                gpui::size(px(26.), px(26.)),
+                "{width}x{height}: {selector}"
+            );
+            assert!(
+                previous_right <= pill.left(),
+                "{width}x{height}: {selector} overlaps or is squeezed: {previous_right:?} > {:?}",
+                pill.left()
+            );
+            previous_right = pill.right();
+        }
+        assert!(
+            previous_right <= row.right(),
+            "{width}x{height}: day pills overflow the card"
+        );
+    }
+}
+
+#[gpui::test]
+fn daily_prompt_and_countdown_grid_fit_the_minimum_window(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let today = Local::now().date_naive();
+        {
+            let store = view.store.as_mut().unwrap();
+            for (index, days) in [1_i64, 12, 130].into_iter().enumerate() {
+                store
+                    .create_countdown(
+                        &format!("第 {} 个倒数日", index + 1),
+                        today + Days::new(days as u64),
+                        "",
+                        view.now,
+                    )
+                    .unwrap();
+            }
+            for title in ["早睡", "喝水", "阅读", "拉伸"] {
+                store.create_life_habit(title).unwrap();
+            }
+        }
+        view.refresh(cx);
+        view.refresh_life(cx);
+        view.maybe_show_daily_prompt(cx);
+        assert!(view.daily_prompt.visible);
+    });
+    settle(&mut manager);
+    let prompt = manager.bounds("daily-prompt");
+    assert!(prompt.top() >= px(0.));
+    assert!(prompt.bottom() <= px(620.));
+    let actions = manager.bounds("daily-prompt-actions");
+    assert!(actions.bottom() <= prompt.bottom());
+    assert!(manager.bounds("daily-prompt-moment").right() <= actions.right());
+    manager.click("daily-prompt-close");
+    manager.click("countdown-tab");
+    let panel = manager.bounds("countdown-panel");
+    let viewport = manager.bounds("manager-viewport");
+    assert!(panel.left() >= viewport.left() - px(1.));
+    assert!(panel.right() <= viewport.right() + px(1.));
+    assert!(manager.cx.debug_bounds("countdown-card-0").is_some());
+    assert!(manager.cx.debug_bounds("countdown-card-2").is_some());
+}

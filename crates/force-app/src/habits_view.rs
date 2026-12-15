@@ -1,0 +1,350 @@
+//! A focused page for daily check-in habits, reusing the life check-in store.
+
+use chrono::{Datelike, Days, Local, NaiveDate};
+use force_core::{LifeItem, LifeKind};
+use gpui::{prelude::*, *};
+use gpui_component::{Icon, IconName, button::ButtonVariants};
+
+use crate::{
+    label::single_line,
+    life_model::LifeEdit,
+    model::ForceView,
+    view::{
+        CONTROL_LINE, DESTRUCTIVE, HABIT_DONE_BOTTOM, HABIT_DONE_TOP, INK, LINE, MUTED, PAPER,
+        button, control_icon, control_label, primary_button, quiet_variant, surface_gradient,
+    },
+};
+
+impl ForceView {
+    pub(crate) fn habits_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let today = Local::now().date_naive();
+        let Some(board) = self.life.board.as_ref().filter(|_| !self.life.load_failed) else {
+            return div()
+                .debug_selector(|| "habits-panel".into())
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(rgb(DESTRUCTIVE))
+                        .child("无法读取坚持事项，请稍后重试。"),
+                )
+                .into_any_element();
+        };
+        let habits: Vec<&LifeItem> = board
+            .items
+            .iter()
+            .filter(|item| item.kind == LifeKind::CheckIn)
+            .collect();
+        let add = primary_button("habit-add")
+            .debug_selector(|| "habit-add".into())
+            .h(px(36.))
+            .px(px(12.))
+            .flex_shrink_0()
+            .icon(control_icon(Icon::new(IconName::Plus).size(px(14.)), PAPER))
+            .child(control_label("添加坚持事项", PAPER))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.begin_life_editor(LifeEdit::Add(None), window, cx)
+            }));
+        let header = div()
+            .w_full()
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap(px(16.))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .line_height(px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(INK))
+                            .child("每天坚持"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(19.))
+                            .text_color(rgb(MUTED))
+                            .child("每天问自己一句：今天做了吗？做了就会出现在日历当天。"),
+                    ),
+            )
+            .child(add);
+        let body: AnyElement = if habits.is_empty() {
+            div()
+                .debug_selector(|| "habits-empty".into())
+                .w_full()
+                .min_h(px(250.))
+                .rounded(px(18.))
+                .border_1()
+                .border_color(rgb(LINE))
+                .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .size(px(48.))
+                        .rounded(px(14.))
+                        .bg(surface_gradient(0xe9edf3, 0xdce2ec, 180.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(control_icon(
+                            Icon::new(IconName::CircleCheck).size(px(22.)),
+                            INK,
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(INK))
+                        .child("还没有坚持事项"),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(MUTED))
+                        .child("比如早睡、喝水、阅读。"),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .children(
+                    habits
+                        .iter()
+                        .enumerate()
+                        .map(|(index, item)| self.habit_card(index, item, today, cx)),
+                )
+                .into_any_element()
+        };
+        div()
+            .debug_selector(|| "habits-panel".into())
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn habit_card(
+        &self,
+        index: usize,
+        item: &LifeItem,
+        today: NaiveDate,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = item.id;
+        let summary = item.check_in_summary(today);
+        let today_done = item.check_in_days().iter().any(|entry| entry.day == today);
+        let mut days = Vec::with_capacity(7);
+        for offset in (0..7).rev() {
+            if let Some(day) = today.checked_sub_days(Days::new(offset)) {
+                days.push(day);
+            }
+        }
+        let mut day_pills = div().flex().items_center().gap(px(5.)).child(
+            div()
+                .debug_selector(move || format!("habit-week-label-{index}"))
+                .w(px(46.))
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(rgb(MUTED))
+                .child("近 7 天"),
+        );
+        for (offset, day) in days.into_iter().enumerate() {
+            let done = item.check_in_days().iter().any(|entry| entry.day == day);
+            let is_today = day == today;
+            day_pills = day_pills.child(
+                div()
+                    .debug_selector(move || format!("habit-day-{index}-{offset}"))
+                    .size(px(26.))
+                    .flex_shrink_0()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(if is_today && !done {
+                        rgb(CONTROL_LINE)
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .bg(if done {
+                        surface_gradient(HABIT_DONE_TOP, HABIT_DONE_BOTTOM, 180.)
+                    } else {
+                        surface_gradient(0xf3f4f7, 0xebedf2, 180.)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .text_color(rgb(if done { PAPER } else { MUTED }))
+                    .child(day.day().to_string()),
+            );
+        }
+        let detail = if summary.total_days == 0 {
+            "还没有打卡记录".to_owned()
+        } else if summary.streak_days == 0 {
+            let last = item
+                .check_in_days()
+                .iter()
+                .rev()
+                .find(|entry| entry.day <= today)
+                .map(|entry| entry.day.format("%m-%d").to_string())
+                .unwrap_or_else(|| "—".to_owned());
+            format!("上次打卡 {last} · 共 {} 天", summary.total_days)
+        } else {
+            format!(
+                "连续 {} 天 · 共 {} 天{}",
+                summary.streak_days,
+                summary.total_days,
+                summary
+                    .minutes
+                    .map(|minutes| format!(" · 累计 {minutes} 分钟"))
+                    .unwrap_or_default()
+            )
+        };
+        let today_action: AnyElement = if today_done {
+            div()
+                .flex_shrink_0()
+                .h(px(34.))
+                .px(px(12.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(rgb(CONTROL_LINE))
+                .bg(surface_gradient(0xe9eaef, 0xdddfe6, 180.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(control_icon(Icon::new(IconName::Check).size(px(13.)), INK))
+                .child(control_label("今天已打卡", INK))
+                .into_any_element()
+        } else {
+            button(("habit-check", id as u64))
+                .debug_selector(move || format!("habit-check-{id}"))
+                .custom(quiet_variant(cx))
+                .h(px(34.))
+                .px(px(12.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(CONTROL_LINE))
+                .bg(surface_gradient(0xffffff, 0xf3f4f7, 180.))
+                .child(control_label("今天做了", INK))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.check_in_habit_today(id, cx);
+                }))
+                .into_any_element()
+        };
+        let edit_item = item.clone();
+        let backfill_item = item.clone();
+        div()
+            .debug_selector(move || format!("habit-row-{index}"))
+            .w_full()
+            .min_w_0()
+            .rounded(px(18.))
+            .border_1()
+            .border_color(rgb(LINE))
+            .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
+            .p(px(18.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .size(px(38.))
+                            .flex_shrink_0()
+                            .rounded(px(11.))
+                            .bg(surface_gradient(0xedf0f5, 0xe0e5ee, 180.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(control_icon(
+                                Icon::new(IconName::CircleCheck).size(px(18.)),
+                                INK,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                single_line(item.title.clone(), 16.)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(INK)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(rgb(MUTED))
+                                    .child(detail),
+                            ),
+                    )
+                    .child(today_action),
+            )
+            .child(day_pills)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(4.))
+                    .child(
+                        button(("habit-backfill", id as u64))
+                            .debug_selector(move || format!("habit-backfill-{id}"))
+                            .custom(quiet_variant(cx))
+                            .h(px(28.))
+                            .px(px(8.))
+                            .child(control_label("补打卡", MUTED))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.begin_life_editor(
+                                    LifeEdit::Record(backfill_item.clone(), None),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        button(("habit-edit", id as u64))
+                            .debug_selector(move || format!("habit-edit-{id}"))
+                            .custom(quiet_variant(cx))
+                            .h(px(28.))
+                            .px(px(8.))
+                            .child(control_label("编辑", MUTED))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.begin_life_editor(
+                                    LifeEdit::Edit(edit_item.clone()),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+    }
+}
