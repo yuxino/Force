@@ -41,6 +41,9 @@ mod smart_entry_view;
 mod tag_picker;
 mod time_picker;
 mod updates;
+mod usage_recorder;
+mod usage_tracker;
+mod usage_view;
 mod view;
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -73,6 +76,8 @@ mod task_draft_ui_tests;
 mod time_picker_ui_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod unified_dialog_ui_tests;
+#[cfg(all(test, feature = "ui-test-support"))]
+mod usage_ui_tests;
 
 use gpui::{prelude::*, *};
 use gpui_component::{Root, Theme, ThemeMode};
@@ -121,12 +126,6 @@ impl AssetSource for Assets {
         }
         let custom: Option<&'static [u8]> = match path {
             "force-mascot-blink.png" => Some(include_bytes!("../../../assets/mascot-blink.png")),
-            "force-mascot-grip-left.png" => {
-                Some(include_bytes!("../../../assets/mint-grip-left.png"))
-            }
-            "force-mascot-grip-right.png" => {
-                Some(include_bytes!("../../../assets/mint-grip-right.png"))
-            }
             "force-mascot-clock.png" => Some(include_bytes!("../../../assets/mascot-clock.png")),
             "force-cat-side-expanded-clock.svg" => Some(include_bytes!(
                 "../../../assets/cat-side-expanded-clock.svg"
@@ -361,10 +360,7 @@ fn main() -> anyhow::Result<()> {
                 is_resizable: false,
                 window_background: WindowBackgroundAppearance::Transparent,
                 window_decorations: Some(WindowDecorations::Client),
-                window_min_size: Some(size(
-                    px(platform::STRIP_DOCK_HANDLE_WIDTH),
-                    px(platform::STRIP_DOCKED_HEIGHT),
-                )),
+                window_min_size: Some(size(px(platform::STRIP_WIDTH), px(platform::STRIP_HEIGHT))),
                 app_id: Some("app.yuxino.force".into()),
                 ..Default::default()
             },
@@ -505,8 +501,6 @@ mod asset_tests {
             "force-wordmark.png",
             "force-mascot-clock.png",
             "force-mascot-blink.png",
-            "force-mascot-grip-left.png",
-            "force-mascot-grip-right.png",
         ] {
             let ImageSource::Resource(Resource::Embedded(path)) = embedded_image_source(name)
             else {

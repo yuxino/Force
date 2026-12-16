@@ -13,7 +13,7 @@ pub const HISTORY_LIMIT: usize = 500;
 pub const MAX_GOAL_MINUTES: u32 = 24 * 60;
 pub const MIN_TARGET_SECONDS: i64 = 60;
 pub const MAX_TARGET_SECONDS: i64 = 24 * 60 * 60;
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 mod agenda;
 mod analysis;
@@ -25,6 +25,7 @@ mod life;
 mod moment;
 mod record_edit;
 mod task;
+mod usage;
 pub use agenda::{PlanDraft, PlanEntry};
 pub use analysis::{DailyAnalysis, PeriodAnalysis};
 pub use classification::ClassColors;
@@ -37,6 +38,7 @@ pub use life::{
 pub use moment::{MOMENT_CONTENT_LIMIT, Moment};
 pub use record_edit::{RecordEditSnapshot, RecordIntervalEdit};
 pub use task::Task;
+pub use usage::{UsageAppTotal, UsageOverview, UsageSegment, UsageSettings, UsageWindowTotal};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -270,6 +272,9 @@ impl Store {
         }
         if (1..12).contains(&version) {
             countdown::migrate_v11(&mut connection)?;
+        }
+        if (1..13).contains(&version) {
+            usage::migrate_v12(&mut connection)?;
         }
         connection.pragma_update(None, "journal_mode", "WAL")?;
         // WAL + NORMAL is the standard durable pairing: commits skip the second
@@ -1007,6 +1012,7 @@ fn initialize(connection: &mut Connection) -> Result<()> {
     transaction.execute_batch(daily::SCHEMA)?;
     transaction.execute_batch(life::CHECK_IN_SCHEMA)?;
     transaction.execute_batch(countdown::SCHEMA)?;
+    transaction.execute_batch(usage::SCHEMA)?;
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
     Ok(())

@@ -15,67 +15,26 @@ pub(crate) const STRIP_WIDTH: f32 = 88.;
 pub(crate) const STRIP_HEIGHT: f32 = 128.;
 pub(crate) const STRIP_EXPANDED_WIDTH: f32 = 244.;
 pub(crate) const STRIP_EXPANDED_HEIGHT: f32 = 152.;
-pub(crate) const STRIP_DOCKED_WIDTH: f32 = 56.;
-pub(crate) const STRIP_DOCKED_HEIGHT: f32 = 36.;
-pub(crate) const STRIP_DOCK_HANDLE_WIDTH: f32 = 40.;
-pub(crate) const STRIP_DOCK_EXPANDED_WIDTH: f32 = 228.;
-pub(crate) const STRIP_DOCK_EXPANDED_HEIGHT: f32 = 104.;
-
-// Linux retains free movement and shares the geometry API, but never constructs
-// a native dock edge. Geometry tests still exercise both edges on every platform.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DockEdge {
-    Left,
-    Right,
-}
 
 fn floating_geometry(
     current: gpui::Bounds<gpui::Pixels>,
     dimensions: gpui::Size<gpui::Pixels>,
     available: gpui::Bounds<gpui::Pixels>,
-    edge: Option<DockEdge>,
 ) -> gpui::Bounds<gpui::Pixels> {
     use gpui::{Bounds, point, px};
 
-    let inset = if edge.is_some() { px(0.) } else { px(8.) };
+    let inset = px(8.);
     let left = available.left() + inset;
     let top = available.top() + px(8.);
     let right = (available.right() - dimensions.width - inset).max(left);
     let bottom = (available.bottom() - dimensions.height - px(8.)).max(top);
-    let x = match edge {
-        Some(DockEdge::Left) => left,
-        Some(DockEdge::Right) => right,
-        None => current.origin.x.clamp(left, right),
-    };
-    Bounds::new(point(x, current.origin.y.clamp(top, bottom)), dimensions)
-}
-
-fn floating_geometry_from_right(
-    mut current: gpui::Bounds<gpui::Pixels>,
-    dimensions: gpui::Size<gpui::Pixels>,
-    available: gpui::Bounds<gpui::Pixels>,
-) -> gpui::Bounds<gpui::Pixels> {
-    current.origin.x = current.right() - dimensions.width;
-    floating_geometry(current, dimensions, available, None)
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
-fn dock_edge_for_bounds(
-    bounds: gpui::Bounds<gpui::Pixels>,
-    available: gpui::Bounds<gpui::Pixels>,
-) -> Option<DockEdge> {
-    use gpui::px;
-
-    let left = (bounds.left() - available.left()).abs();
-    let right = (available.right() - bounds.right()).abs();
-    if left.min(right) > px(32.) {
-        None
-    } else if left <= right {
-        Some(DockEdge::Left)
-    } else {
-        Some(DockEdge::Right)
-    }
+    Bounds::new(
+        point(
+            current.origin.x.clamp(left, right),
+            current.origin.y.clamp(top, bottom),
+        ),
+        dimensions,
+    )
 }
 
 /// The available screen rectangle in the same coordinate basis as this window.
@@ -155,40 +114,11 @@ fn floating_work_area(_window: &gpui::Window) -> Option<gpui::Bounds<gpui::Pixel
     None
 }
 
-/// Detect after a native drag has finished, before resizing the floating object.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn floating_dock_edge(window: &gpui::Window) -> Option<DockEdge> {
-    dock_edge_for_bounds(window.bounds(), floating_work_area(window)?)
-}
-
-/// Preserve the top and free position, moving inward only to fit. A docked
-/// object keeps the chosen screen edge through expansion and contraction.
+/// Preserve the top and free position, moving inward only to fit.
 /// Native mutations are queued after the current GPUI window borrow ends.
 pub(crate) fn reshape_floating(
     window: &mut gpui::Window,
     dimensions: gpui::Size<gpui::Pixels>,
-    edge: Option<DockEdge>,
-    cx: &gpui::App,
-) -> anyhow::Result<()> {
-    reshape_floating_inner(window, dimensions, edge, false, cx)
-}
-
-/// A right-docked drawer keeps its clock at the window's right edge. When a
-/// drag releases it away from the screen edge, shrink around that same clock.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn reshape_floating_from_right(
-    window: &mut gpui::Window,
-    dimensions: gpui::Size<gpui::Pixels>,
-    cx: &gpui::App,
-) -> anyhow::Result<()> {
-    reshape_floating_inner(window, dimensions, None, true, cx)
-}
-
-fn reshape_floating_inner(
-    window: &mut gpui::Window,
-    dimensions: gpui::Size<gpui::Pixels>,
-    edge: Option<DockEdge>,
-    preserve_right: bool,
     cx: &gpui::App,
 ) -> anyhow::Result<()> {
     use anyhow::ensure;
@@ -203,11 +133,7 @@ fn reshape_floating_inner(
     let available = floating_work_area(window)
         .or_else(|| window.display(cx).map(|display| display.bounds()))
         .unwrap_or_else(|| window.bounds());
-    let bounds = if preserve_right {
-        floating_geometry_from_right(window.bounds(), dimensions, available)
-    } else {
-        floating_geometry(window.bounds(), dimensions, available, edge)
-    };
+    let bounds = floating_geometry(window.bounds(), dimensions, available);
     set_floating_bounds(window, bounds, cx)
 }
 
@@ -974,11 +900,7 @@ pub(crate) fn play_time_tick() {
 
 #[cfg(test)]
 mod floating_geometry_tests {
-    use super::{
-        DockEdge, STRIP_DOCK_EXPANDED_HEIGHT, STRIP_DOCK_EXPANDED_WIDTH, STRIP_DOCK_HANDLE_WIDTH,
-        STRIP_DOCKED_HEIGHT, STRIP_DOCKED_WIDTH, dock_edge_for_bounds, floating_geometry,
-        floating_geometry_from_right,
-    };
+    use super::floating_geometry;
     use gpui::{Bounds, Pixels, point, px, size};
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -988,113 +910,36 @@ mod floating_geometry_tests {
     #[test]
     fn free_expansion_preserves_the_top_and_only_moves_inward_when_needed() {
         let available = rect(0., 24., 1440., 856.);
-        let dimensions = size(px(240.), px(192.));
+        let dimensions = size(px(244.), px(152.));
         assert_eq!(
-            floating_geometry(rect(600., 200., 88., 128.), dimensions, available, None),
-            rect(600., 200., 240., 192.)
+            floating_geometry(rect(600., 200., 88., 128.), dimensions, available),
+            rect(600., 200., 244., 152.)
         );
         assert_eq!(
-            floating_geometry(rect(1330., 780., 88., 128.), dimensions, available, None),
-            rect(1192., 680., 240., 192.)
-        );
-    }
-
-    #[test]
-    fn releasing_a_right_drawer_keeps_the_clock_position_and_clamps_to_the_work_area() {
-        let available = rect(0., 24., 1440., 856.);
-        let free_size = size(px(88.), px(128.));
-        assert_eq!(
-            floating_geometry_from_right(
-                rect(
-                    1000.,
-                    200.,
-                    STRIP_DOCK_EXPANDED_WIDTH,
-                    STRIP_DOCK_EXPANDED_HEIGHT
-                ),
-                free_size,
-                available,
-            ),
-            rect(1140., 200., 88., 128.)
-        );
-        assert_eq!(
-            floating_geometry_from_right(
-                rect(
-                    1240.,
-                    800.,
-                    STRIP_DOCK_EXPANDED_WIDTH,
-                    STRIP_DOCK_EXPANDED_HEIGHT
-                ),
-                free_size,
-                available,
-            ),
-            rect(1344., 744., 88., 128.)
+            floating_geometry(rect(1330., 780., 88., 128.), dimensions, available),
+            rect(1188., 720., 244., 152.)
         );
     }
 
     #[test]
-    fn paw_and_timer_docks_keep_the_same_edge_when_the_compact_panel_opens_and_closes() {
+    fn free_floating_window_clamps_on_every_edge_without_docking() {
         let available = rect(-1920., 50., 1920., 1030.);
-        for edge in [DockEdge::Left, DockEdge::Right] {
-            for width in [STRIP_DOCK_HANDLE_WIDTH, STRIP_DOCKED_WIDTH] {
-                let expanded = floating_geometry(
-                    rect(-600., 200., width, STRIP_DOCKED_HEIGHT),
-                    size(
-                        px(STRIP_DOCK_EXPANDED_WIDTH),
-                        px(STRIP_DOCK_EXPANDED_HEIGHT),
-                    ),
-                    available,
-                    Some(edge),
-                );
-                let expanded_x = match edge {
-                    DockEdge::Left => -1920.,
-                    DockEdge::Right => -STRIP_DOCK_EXPANDED_WIDTH,
-                };
-                assert_eq!(expanded, rect(expanded_x, 200., 228., 104.));
-                let folded = floating_geometry(
-                    expanded,
-                    size(px(width), px(STRIP_DOCKED_HEIGHT)),
-                    available,
-                    Some(edge),
-                );
-                let folded_x = match edge {
-                    DockEdge::Left => -1920.,
-                    DockEdge::Right => -width,
-                };
-                assert_eq!(folded, rect(folded_x, 200., width, 36.));
-                assert_eq!(
-                    floating_geometry(
-                        folded,
-                        size(
-                            px(STRIP_DOCK_EXPANDED_WIDTH),
-                            px(STRIP_DOCK_EXPANDED_HEIGHT)
-                        ),
-                        available,
-                        Some(edge),
-                    ),
-                    expanded
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn docking_detects_the_objects_edge_on_either_side_with_a_32_point_threshold() {
-        let available = rect(-1920., 50., 1920., 1030.);
+        let dimensions = size(px(88.), px(128.));
         assert_eq!(
-            dock_edge_for_bounds(rect(-1888., 200., 88., 128.), available),
-            Some(DockEdge::Left)
+            floating_geometry(rect(-1920., 200., 88., 128.), dimensions, available),
+            rect(-1912., 200., 88., 128.)
         );
         assert_eq!(
-            dock_edge_for_bounds(rect(-120., 200., 88., 128.), available),
-            Some(DockEdge::Right)
+            floating_geometry(rect(-88., 200., 88., 128.), dimensions, available),
+            rect(-96., 200., 88., 128.)
         );
         assert_eq!(
-            dock_edge_for_bounds(rect(-1887., 200., 88., 128.), available),
-            None
+            floating_geometry(rect(-500., 50., 88., 128.), dimensions, available),
+            rect(-500., 58., 88., 128.)
         );
         assert_eq!(
-            dock_edge_for_bounds(rect(-121., 200., 88., 128.), available),
-            None
+            floating_geometry(rect(-500., 952., 88., 128.), dimensions, available),
+            rect(-500., 944., 88., 128.)
         );
     }
 }

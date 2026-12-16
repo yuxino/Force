@@ -573,6 +573,14 @@ impl ForceView {
                         Page::Habits,
                         wide,
                         cx,
+                    ))
+                    .child(self.sidebar_nav_button(
+                        "usage-tab",
+                        "使用追踪",
+                        IconName::Globe,
+                        Page::Usage,
+                        wide,
+                        cx,
                     )),
             )
             .child(div().flex_1())
@@ -604,6 +612,7 @@ impl ForceView {
             Page::Analysis => "分析",
             Page::Countdown => "倒数日",
             Page::Habits => "习惯",
+            Page::Usage => "使用追踪",
             Page::Settings => "设置",
         };
         div()
@@ -733,6 +742,7 @@ impl ForceView {
             Page::Analysis => 3,
             Page::Countdown => 4,
             Page::Habits => 5,
+            Page::Usage => 6,
         }];
         div()
             .debug_selector(|| "manager-viewport".into())
@@ -775,6 +785,7 @@ impl ForceView {
                                         self.countdown_panel(window, cx).into_any_element()
                                     }
                                     Page::Habits => self.habits_panel(cx).into_any_element(),
+                                    Page::Usage => self.usage_panel(window, cx).into_any_element(),
                                     Page::Settings => self
                                         .settings_panel(shell_content_width(window) >= 720., cx)
                                         .into_any_element(),

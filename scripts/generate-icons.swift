@@ -2,7 +2,7 @@
 import AppKit
 import Foundation
 
-// Export every platform icon from the rounded paper-puppet portrait.
+// Export every platform icon from the rounded Mint portrait.
 let output = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "assets", isDirectory: true)
 let portraitURL = URL(fileURLWithPath: "assets/mint-portrait.png")
 guard let rep = NSBitmapImageRep(data: try Data(contentsOf: portraitURL)), let pixels = rep.cgImage else {
@@ -84,4 +84,4 @@ for image in windowsImages {
 }
 for image in windowsImages { ico.append(image.png) }
 try ico.write(to: output.appendingPathComponent("Force.ico"))
-print("Generated paper-puppet icon.png, Force.icns and Force.ico (16/32/48/256 px)")
+print("Generated Mint icon.png, Force.icns and Force.ico (16/32/48/256 px)")

@@ -39,12 +39,3 @@ and 780 × 620, including retained drafts, date context, no activities, validati
 existing-object edits and independent running timers, then inspect the signed
 native app. TestPlatform bounds and key events do not establish native pixels,
 IME or other-platform interaction.
-
-## Edge handle
-
-The small edge handle and time tab follow [the edge handle design](edge-handle.md).
-Their new-task action opens the same centered editor and preserves suspended drafts.
-Native resizing must update content size and GPUI's content view, discard stale
-queued requests, and preserve the input responder. Verify both screen edges,
-real drag/release and expand/collapse using native frame/content/viewport sizes.
-A dock child painted inside a free-size window cannot establish this behavior.

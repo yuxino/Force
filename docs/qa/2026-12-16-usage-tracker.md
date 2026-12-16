@@ -1,0 +1,39 @@
+# Force 使用追踪、自由浮窗与新薄荷肖像验收
+
+- 日期：2026-12-16
+- 分支：`feat/usage-tracker`（基于 `main` / v0.4.0）
+- 结果：源码检查、UI 回归、原生 `Force Dev` 预览、签名正式构建和本机正式应用替换通过
+
+## 本次改动
+
+- **使用追踪**：新增侧栏页面 `Page::Usage`；schema 13 的 `usage_segments` / `usage_settings`；默认关闭、只记录本机前台应用与窗口元数据、不记录输入内容。
+- **真实使用口径**：仅当前台且未达到空闲阈值的前台应用进入统计；macOS 仅普通激活策略应用并排除权限提示、Dock、控制中心、登录窗口等系统辅助进程；Windows 排除已知系统壳/后台进程。汇总文案为“用过的应用”，与“正在运行的应用”区分。
+- **更多有用数据**：应用真实图标与回退首字母、应用段数/平均时长、范围洞察（段数/平均/最长/高峰小时）、`现在在看` 实时卡片、`最近在看` 最近 8 段、24 小时 `使用时段` 分布；窗口标题排行在获授权时显示。
+- **移除贴边吸附**：删除薄荷浮窗的屏幕边缘吸附检测、贴边把手素材/布局、相关测试、文档与嵌入资源；浮窗保持自由拖动，展开仅在屏幕工作区内夹取。
+- **新薄荷主形象**：用 Google Gemini Flow 以旧头像作为风格参考重新生成同风格头像，导出 `mint-portrait.png`、`logo.png`、`wordmark*.png`、`icon.png`、`Force.icns`、`Force.ico`；应用图标、Dock 图标、侧栏 logo/字标更新，悬停薄荷钟的 Q 版插画保留。
+
+## 自动检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all --check` | 通过 |
+| 本地 `scripts/check.sh`（fmt、workspace clippy、workspace tests、`git diff --check`） | 通过 |
+| `cargo clippy -p force-app --all-targets --features ui-test-support --locked -- -D warnings` | 通过 |
+| `cargo test -p force-app --locked --features ui-test-support` | **372 passed / 0 failed / 1 ignored** |
+| `cargo test -p force-core --locked` | **150 passed / 0 failed** + 2 integration passed |
+| 使用追踪新增 UI 测试 | 13 项通过（含当前活动、洞察规则、最近 8 段、小时分布、回退图标、权限提示、清除确认） |
+| macOS 原生采样冒烟 | 真实窗口标题、空闲秒数与应用 ID 捕获成功；系统辅助进程未进入数据 |
+
+## 原生预览
+
+- 使用签名 `Force Dev` 与独立临时数据目录，写入合成使用区间后进入“使用追踪”页检查了 1040×780 默认尺寸下的摘要、应用图标、段数/平均值、洞察、窗口排行、最近在看、使用时段与清除入口。
+- 在临时数据目录中点击“开启追踪”后确认状态切换、实时状态点、`现在在看` 卡片与当前活动持续时长更新；关闭预览 App 后数据仍保留。实际预览中捕获到的真实窗口标题只存在于临时数据目录，未写入仓库或文档，临时目录已删除。
+- 浮窗在原生窗口列表中为独立的 88×128 自由窗口；截图确认不再出现贴边手形把手。展开/收缩几何由单元测试覆盖。
+- 生产应用的窗口标题权限沿用系统授权；首次使用时页面会显示中性提示与“去系统设置授权”入口，不阻断应用时长记录。
+
+## 构建与正式安装
+
+- `scripts/build-macos.sh --production` 通过并签名；bundle 为 `Force 0.4.0`，bundle id `app.yuxino.force`，签名身份 `Apple Development: nbsawz@gmail.com (59X76VS7L6)`。
+- `build/Force.app` 可执行文件 SHA-256：`689083643d2cadb9fcf62f22c088d45ee7a361c6b59f19691440b1fd2d05a64e`。
+- `/Applications/Force.app` 已通过暂存目录原子替换；安装副本与构建副本 SHA-256 一致，`codesign --verify --deep --strict` 通过，`force --version` 输出 `Force 0.4.0`；重新启动后管理窗口与 88×128 浮窗均出现，用户正式数据未被改动。
+- 未发布 GitHub Release、未推送分支；本地版本号保持 `0.4.0`，发布准备另行进行。

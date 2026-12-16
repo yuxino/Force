@@ -28,6 +28,7 @@ pub(crate) enum Page {
     Analysis,
     Countdown,
     Habits,
+    Usage,
     Settings,
 }
 
@@ -76,6 +77,9 @@ pub(crate) struct ForceView {
     pub(crate) smart_entry: crate::smart_entry::SmartEntryState,
     pub(crate) countdown_editor: crate::countdown::CountdownState,
     pub(crate) daily_prompt: crate::daily_prompt::DailyPromptState,
+    pub(crate) usage: crate::usage_view::UsageState,
+    usage_tracker: crate::usage_tracker::UsageTracker,
+    usage_recorder: crate::usage_recorder::UsageRecorder,
     pub(crate) countdown_items: Vec<Countdown>,
     pub(crate) record_moments: Vec<force_core::Moment>,
     pub(crate) record_daily_entries: Vec<force_core::DailyEntry>,
@@ -139,7 +143,7 @@ pub(crate) struct ForceView {
     pub(crate) countdown: bool,
     pub(crate) sound_enabled: bool,
     pub(crate) focus_handle: FocusHandle,
-    pub(crate) panel_scroll: [gpui::ScrollHandle; 6],
+    pub(crate) panel_scroll: [gpui::ScrollHandle; 7],
     pub(crate) task_scroll: gpui::ScrollHandle,
     pub(crate) tag_scroll: gpui::ScrollHandle,
     pub(crate) tag_form_anchor: gpui::ScrollAnchor,
@@ -286,6 +290,12 @@ impl ForceView {
             let position = this
                 .strip_position_initialized
                 .then_some(this.window_position);
+            if this.usage_tracker.is_enabled() {
+                this.usage_tracker.set_enabled(false);
+            }
+            if let Some(store) = this.store.as_mut() {
+                let _ = this.usage_recorder.finish(store);
+            }
 
             cx.background_executor().spawn(async move {
                 if let Some(position) = position {
@@ -307,7 +317,7 @@ impl ForceView {
         let time_picker = cx.new(crate::time_picker::TimePicker::new);
         let date_picker = cx.new(crate::date_picker::DatePicker::new);
         let date_picker_subscription = cx.observe(&date_picker, |_, _, cx| cx.notify());
-        let panel_scroll: [gpui::ScrollHandle; 6] = std::array::from_fn(|_| Default::default());
+        let panel_scroll: [gpui::ScrollHandle; 7] = std::array::from_fn(|_| Default::default());
         let tag_form_anchor = gpui::ScrollAnchor::for_handle(panel_scroll[2].clone());
         let mut view = Self {
             agenda,
@@ -318,6 +328,9 @@ impl ForceView {
             smart_entry,
             countdown_editor,
             daily_prompt,
+            usage: crate::usage_view::UsageState::new(),
+            usage_tracker: crate::usage_tracker::UsageTracker::new(),
+            usage_recorder: crate::usage_recorder::UsageRecorder::new(),
             countdown_items: Vec::new(),
             record_moments: Vec::new(),
             record_daily_entries: Vec::new(),
@@ -769,6 +782,11 @@ impl ForceView {
                 self.refresh_analysis(cx);
                 if matches!(self.page, Page::Agenda | Page::Analysis | Page::Habits) {
                     self.refresh_life(cx);
+                }
+                if let Some(store) = self.store.as_ref()
+                    && self.usage.refresh(store, self.now).is_err()
+                {
+                    self.usage.error = Some("读取使用记录失败。".to_owned());
                 }
                 cx.notify();
             }
@@ -2588,6 +2606,7 @@ impl ForceView {
                 _ => {}
             }
         }
+        let usage_write_error = self.sync_usage();
         let completed = self.active.iter().any(|session| {
             session
                 .target_seconds
@@ -2596,6 +2615,16 @@ impl ForceView {
         if (completed || previous_date != date_at(self.now)) && !self.storage_failed {
             self.refresh(cx);
             return;
+        }
+        if self.page == Page::Usage
+            && !self.storage_failed
+            && let Some(store) = self.store.as_ref()
+            && self.usage.refresh(store, self.now).is_err()
+        {
+            self.usage.error = Some("读取使用记录失败。".to_owned());
+        }
+        if let Some(error) = usage_write_error {
+            self.usage.error = Some(error.to_owned());
         }
         let running = self.active.iter().any(Session::is_running);
         // Running stats feed second-level readouts (short_time shows seconds
@@ -2634,9 +2663,64 @@ impl ForceView {
         let paused_details = self.page == Page::Records
             && self.record_details.is_some()
             && self.active.iter().any(Session::is_paused);
-        if running || paused_details || toast_expired || previous_now / 60 != self.now / 60 {
+        if running
+            || paused_details
+            || toast_expired
+            || previous_now / 60 != self.now / 60
+            || self.page == Page::Usage
+        {
             cx.notify();
         }
+    }
+
+    /// Keep the sampling thread aligned with the persisted tracking setting
+    /// and turn queued foreground samples into local intervals. Pausing or
+    /// losing support closes the open segment at its last confirmed sample.
+    #[cfg(test)]
+    fn sync_usage(&mut self) -> Option<&'static str> {
+        // Headless tests drive synthetic state directly. They must never read
+        // the host's foreground app or start a real sampler thread just
+        // because a temporary store says tracking is enabled.
+        None
+    }
+
+    /// Platform sampling is disabled in unit and UI test binaries so tests
+    /// stay deterministic and never inspect the developer's open apps.
+    #[cfg(not(test))]
+    fn sync_usage(&mut self) -> Option<&'static str> {
+        let access = crate::usage_tracker::window_title_access();
+        self.usage.window_titles =
+            matches!(access, crate::usage_tracker::WindowTitleAccess::Granted);
+        self.usage.supported =
+            !matches!(access, crate::usage_tracker::WindowTitleAccess::Unsupported);
+        let wanted = self.usage.enabled
+            && self.usage.supported
+            && !self.storage_failed
+            && self.store.is_some();
+        if self.usage_tracker.is_enabled() != wanted {
+            self.usage_tracker.set_enabled(wanted);
+        }
+        let samples = self.usage_tracker.drain();
+        if self.storage_failed {
+            return None;
+        }
+        let store = self.store.as_mut()?;
+        let settings = force_core::UsageSettings {
+            enabled: self.usage.enabled,
+            idle_seconds: self.usage.idle_seconds,
+        };
+        let mut error = None;
+        if self
+            .usage_recorder
+            .ingest(store, &settings, samples)
+            .is_err()
+        {
+            error = Some("无法保存使用记录。");
+        }
+        if !wanted && self.usage_recorder.finish(store).is_err() {
+            error = Some("无法保存使用记录。");
+        }
+        error
     }
 }
 
@@ -2679,8 +2763,6 @@ pub(crate) struct FloatingStrip {
     pub(crate) drawer_painted_serial: Option<u64>,
     pub(crate) face_click_serial: u64,
     pub(crate) face_click_started: Option<Instant>,
-    pub(crate) docked: Option<crate::platform::DockEdge>,
-    pub(crate) dock_presentation: Option<crate::floating_view::DockPresentation>,
     pub(crate) last_face: Option<crate::floating_view::TimerFace>,
     pub(crate) drag_start: Option<gpui::Point<gpui::Pixels>>,
     #[cfg(target_os = "macos")]
@@ -2729,8 +2811,6 @@ impl FloatingStrip {
             drawer_painted_serial: None,
             face_click_serial: 0,
             face_click_started: None,
-            docked: None,
-            dock_presentation: None,
             last_face: None,
             drag_start: None,
             #[cfg(target_os = "macos")]

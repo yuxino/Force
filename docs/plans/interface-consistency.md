@@ -3,10 +3,10 @@
 ## Windows and navigation
 
 Keep the floating cat clock independent of the normal management window. It is
-88 × 128 points when compact and 244 × 152 when expanded. The edge handle is
-40 × 36 idle/prepared or 56 × 36 with time, expanding to 228 × 104.
-An idle free cat opens a new task directly; the edge handle opens a compact new-task menu. With a task, clicking the cat toggles its controls; dragging near either screen edge docks it
-on macOS/Windows. Linux retains free movement and resizing. These local states
+88 × 128 points when compact and 244 × 152 when expanded. An idle mascot opens a
+new task directly; with a task, clicking it toggles its controls. Dragging moves
+it freely: it never docks, snaps to or parks at a screen edge. Linux retains
+free movement and resizing. These local states
 must not pause, resume or retarget the active timer. Management starts at
 1040 × 780 points, with a 780 × 620 minimum. Opening, resizing or navigating
 management must not move the clock. Starting or resuming a timer preserves the
