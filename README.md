@@ -1,9 +1,9 @@
 <p align="center">
   <a href="assets/readme-cover.png#gh-light-mode-only">
-    <img src="assets/readme-cover.png" width="100%" alt="Force — 时间会把微小的坚持，变成意想不到的改变。下方小字：鸡蛋从外面打破是食物，从里面打破才是新生。我的未来居然全部取决于我自己吗？会不会有点太不靠谱了？右侧是原创 Q 版看板娘薄荷：薄荷青到淡紫渐变的蓬松双马尾、奶油白卫衣，抱着一只薄荷色小闹钟。" />
+    <img src="assets/readme-cover.png" width="100%" alt="Force — 今天的事，先记下来。慢慢来就行。下方写着：不用账号的桌面日历与专注计时工具。右侧是手作撕纸纸偶薄荷，抱着月亮钟。" />
   </a>
   <a href="assets/readme-cover-dark.png#gh-dark-mode-only">
-    <img src="assets/readme-cover-dark.png" width="100%" alt="Force — 时间会把微小的坚持，变成意想不到的改变。下方小字：鸡蛋从外面打破是食物，从里面打破才是新生。我的未来居然全部取决于我自己吗？会不会有点太不靠谱了？右侧是原创 Q 版看板娘薄荷：薄荷青到淡紫渐变的蓬松双马尾、奶油白卫衣，抱着一只薄荷色小闹钟。" />
+    <img src="assets/readme-cover-dark.png" width="100%" alt="Force — 今天的事，先记下来。慢慢来就行。下方写着：不用账号的桌面日历与专注计时工具。右侧是手作撕纸纸偶薄荷，抱着月亮钟。" />
   </a>
 </p>
 
