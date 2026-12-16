@@ -2,7 +2,7 @@
 import AppKit
 import Foundation
 
-// Compose every platform icon from the source portrait, never a traced copy.
+// Export every platform icon from the rounded paper-puppet portrait.
 let output = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "assets", isDirectory: true)
 let portraitURL = URL(fileURLWithPath: "assets/mint-portrait.png")
 guard let rep = NSBitmapImageRep(data: try Data(contentsOf: portraitURL)), let pixels = rep.cgImage else {
@@ -35,17 +35,7 @@ func iconPNG(size: Int) throws -> Data {
     let scale = CGFloat(size) / 1024
     graphics.cgContext.scaleBy(x: scale, y: scale)
 
-    // Retain the existing 896-point white tile, its 64-point inset and radius.
-    NSColor.white.setFill()
-    NSBezierPath(roundedRect: NSRect(x: 64, y: 64, width: 896, height: 896),
-                 xRadius: 192, yRadius: 192).fill()
-    let portraitBounds = NSRect(x: 96, y: 96, width: 832, height: 832)
-    let factor = min(portraitBounds.width / portrait.size.width, portraitBounds.height / portrait.size.height)
-    let portraitSize = NSSize(width: portrait.size.width * factor, height: portrait.size.height * factor)
-    let destination = NSRect(x: portraitBounds.midX - portraitSize.width / 2,
-                             y: portraitBounds.midY - portraitSize.height / 2,
-                             width: portraitSize.width, height: portraitSize.height)
-    portrait.draw(in: destination, from: .zero, operation: .sourceOver, fraction: 1,
+    portrait.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1,
                   respectFlipped: false, hints: [.interpolation: NSImageInterpolation.high])
     guard let data = bitmap.representation(using: .png, properties: [:]) else {
         throw NSError(domain: "ForceIcons", code: 2)
@@ -92,4 +82,4 @@ for image in windowsImages {
 }
 for image in windowsImages { ico.append(image.png) }
 try ico.write(to: output.appendingPathComponent("Force.ico"))
-print("Generated portrait-based icon.png, Force.icns and Force.ico (16/32/48/256 px)")
+print("Generated paper-puppet icon.png, Force.icns and Force.ico (16/32/48/256 px)")
