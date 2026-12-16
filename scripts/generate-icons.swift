@@ -35,7 +35,9 @@ func iconPNG(size: Int) throws -> Data {
     let scale = CGFloat(size) / 1024
     graphics.cgContext.scaleBy(x: scale, y: scale)
 
-    portrait.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1,
+    // Drawing happens in the 1024-point source canvas after the size scale,
+    // so every small icon frame must still fill the full 1024-point bitmap.
+    portrait.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024), from: .zero, operation: .sourceOver, fraction: 1,
                   respectFlipped: false, hints: [.interpolation: NSImageInterpolation.high])
     guard let data = bitmap.representation(using: .png, properties: [:]) else {
         throw NSError(domain: "ForceIcons", code: 2)
