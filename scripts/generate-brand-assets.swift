@@ -62,7 +62,9 @@ func png(_ name: String, size: NSSize, scale: Int, draw: (NSRect) -> Void) throw
 
 // CGImage crops use source pixels measured from the top-left. Keep the open and
 // closed-eye sources in the identical frame so blinking cannot move 薄荷.
-let clockCrop = CGRect(x: 125, y: 200, width: 1550, height: 1980)
+// Both sources are the same paper-cut collage character as the portrait, with
+// the full body already positioned inside the 1752 × 2336 frame.
+let clockCrop = CGRect(x: 0, y: 0, width: 1752, height: 2336)
 let open = try raster("mint-mascot.png", crop: clockCrop)
 let closed = try raster("mint-mascot-blink.png", crop: clockCrop)
 let portrait = try raster("mint-portrait.png")
