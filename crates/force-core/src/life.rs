@@ -336,6 +336,72 @@ impl Store {
         Ok(())
     }
 
+    /// Toggle a habit day from the weekly pills. Turning a day off detaches its
+    /// linked daily entries instead of deleting them; turning it back on reuses
+    /// a matching detached entry before creating a new one, so repeated clicks
+    /// never duplicate records or discard history.
+    pub fn toggle_life_check_in(
+        &mut self,
+        original: &LifeItem,
+        day: NaiveDate,
+        today: NaiveDate,
+    ) -> Result<bool> {
+        if original.kind != LifeKind::CheckIn {
+            return Err(Error::InvalidTransition);
+        }
+        daily::validate_entry(day, &original.title, None, today)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        verify_baseline(&transaction, original)?;
+        let linked: i64 = transaction.query_row(
+            "SELECT COUNT(*)
+             FROM life_check_ins link JOIN daily_entries entry ON entry.id = link.entry_id
+             WHERE link.item_id = ?1 AND entry.day = ?2",
+            params![original.id, day.to_string()],
+            |row| row.get(0),
+        )?;
+        if linked > 0 {
+            transaction.execute(
+                "DELETE FROM life_check_ins
+                 WHERE item_id = ?1 AND entry_id IN (
+                     SELECT link.entry_id
+                     FROM life_check_ins link JOIN daily_entries entry ON entry.id = link.entry_id
+                     WHERE link.item_id = ?1 AND entry.day = ?2
+                 )",
+                params![original.id, day.to_string()],
+            )?;
+            transaction.commit()?;
+            return Ok(false);
+        }
+        let detached: Option<i64> = transaction
+            .query_row(
+                "SELECT entry.id FROM daily_entries entry
+                 WHERE entry.day = ?1 AND entry.content = ?2
+                   AND NOT EXISTS (SELECT 1 FROM life_check_ins WHERE entry_id = entry.id)
+                 ORDER BY entry.id LIMIT 1",
+                params![day.to_string(), original.title],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let entry_id = match detached {
+            Some(id) => id,
+            None => {
+                transaction.execute(
+                    "INSERT INTO daily_entries (day, content, duration_minutes) VALUES (?1, ?2, NULL)",
+                    params![day.to_string(), original.title],
+                )?;
+                transaction.last_insert_rowid()
+            }
+        };
+        transaction.execute(
+            "INSERT INTO life_check_ins (entry_id, item_id) VALUES (?1, ?2)",
+            params![entry_id, original.id],
+        )?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
     pub fn rename_life_habit(&mut self, original: &LifeItem, title: &str) -> Result<()> {
         if original.kind != LifeKind::CheckIn {
             return Err(Error::InvalidTransition);

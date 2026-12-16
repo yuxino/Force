@@ -7,7 +7,7 @@ use gpui_component::{Icon, IconName, button::ButtonVariants};
 
 use crate::{
     label::single_line,
-    life_model::LifeEdit,
+    life_model::{LifeEdit, habit_summary_label},
     model::ForceView,
     view::{
         CONTROL_LINE, DESTRUCTIVE, HABIT_DONE_BOTTOM, HABIT_DONE_TOP, INK, LINE, MUTED, PAPER,
@@ -159,7 +159,6 @@ impl ForceView {
         cx: &mut Context<Self>,
     ) -> Div {
         let id = item.id;
-        let summary = item.check_in_summary(today);
         let today_done = item.check_in_days().iter().any(|entry| entry.day == today);
         let mut days = Vec::with_capacity(7);
         for offset in (0..7).rev() {
@@ -183,9 +182,11 @@ impl ForceView {
             let is_today = day == today;
             day_pills = day_pills.child(
                 div()
+                    .id(("habit-day", id as u64 * 16 + offset as u64))
                     .debug_selector(move || format!("habit-day-{index}-{offset}"))
                     .size(px(26.))
                     .flex_shrink_0()
+                    .cursor_pointer()
                     .rounded(px(8.))
                     .border_1()
                     .border_color(if is_today && !done {
@@ -203,31 +204,14 @@ impl ForceView {
                     .justify_center()
                     .text_size(px(12.))
                     .text_color(rgb(if done { PAPER } else { MUTED }))
+                    .hover(|style| style.border_color(rgb(CONTROL_LINE)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_habit_day(id, day, cx);
+                    }))
                     .child(day.day().to_string()),
             );
         }
-        let detail = if summary.total_days == 0 {
-            "还没有打卡记录".to_owned()
-        } else if summary.streak_days == 0 {
-            let last = item
-                .check_in_days()
-                .iter()
-                .rev()
-                .find(|entry| entry.day <= today)
-                .map(|entry| entry.day.format("%m-%d").to_string())
-                .unwrap_or_else(|| "—".to_owned());
-            format!("上次打卡 {last} · 共 {} 天", summary.total_days)
-        } else {
-            format!(
-                "连续 {} 天 · 共 {} 天{}",
-                summary.streak_days,
-                summary.total_days,
-                summary
-                    .minutes
-                    .map(|minutes| format!(" · 累计 {minutes} 分钟"))
-                    .unwrap_or_default()
-            )
-        };
+        let detail = habit_summary_label(item, today);
         let today_action: AnyElement = if today_done {
             div()
                 .flex_shrink_0()

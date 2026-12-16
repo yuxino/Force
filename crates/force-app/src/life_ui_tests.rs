@@ -203,6 +203,15 @@ fn habit_analysis_can_choose_subject_metric_and_displayed_modules(cx: &mut TestA
     manager.cx.run_until_parked();
     manager.bounds("analysis-summary");
     manager.click("analysis-scope-habits");
+    let overview = manager.bounds("life-habits-overview");
+    let viewport = manager.bounds("manager-viewport");
+    assert!(overview.left() >= viewport.left() - px(1.));
+    assert!(overview.right() <= viewport.right() + px(1.));
+    let first_overview = manager.bounds("life-overview-row-1");
+    let second_overview = manager.bounds("life-overview-row-2");
+    assert!(first_overview.top() < second_overview.top());
+    manager.bounds("life-overview-day-1-0");
+    manager.bounds("life-overview-day-2-6");
     manager.bounds("life-analysis-item-1");
     manager.bounds("life-analysis-log");
     let trend_top = manager.bounds("life-trend").top();

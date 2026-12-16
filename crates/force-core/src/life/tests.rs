@@ -210,3 +210,48 @@ fn habit_counts_check_ins_separately_from_calendar_days_and_preserves_notes() {
     assert_eq!(store.daily_entries(yesterday).unwrap().len(), 1);
     assert_eq!(store.daily_entries(today).unwrap().len(), 3);
 }
+
+#[test]
+fn toggling_a_habit_day_relinks_records_without_duplicating_them() {
+    let (_directory, mut store) = fixture();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+    store.create_life_habit("喝水").unwrap();
+    let mut habit = store.life_board().unwrap().items.remove(0);
+
+    assert!(store.toggle_life_check_in(&habit, today, today).unwrap());
+    assert_eq!(store.daily_entries(today).unwrap().len(), 1);
+    habit = store.life_board().unwrap().items.remove(0);
+    assert_eq!(habit.check_in_summary(today).total_days, 1);
+
+    assert!(!store.toggle_life_check_in(&habit, today, today).unwrap());
+    habit = store.life_board().unwrap().items.remove(0);
+    assert_eq!(habit.check_in_summary(today).total_days, 0);
+    assert_eq!(
+        store.daily_entries(today).unwrap().len(),
+        1,
+        "unchecking must keep the underlying daily record"
+    );
+
+    assert!(store.toggle_life_check_in(&habit, today, today).unwrap());
+    habit = store.life_board().unwrap().items.remove(0);
+    assert_eq!(
+        habit.check_in_summary(today),
+        CheckInSummary {
+            streak_days: 1,
+            total_days: 1,
+            count: 1,
+            minutes: None,
+        }
+    );
+    assert_eq!(
+        store.daily_entries(today).unwrap().len(),
+        1,
+        "rechecking must reuse the detached daily record"
+    );
+
+    let tomorrow = today.succ_opt().unwrap();
+    assert!(matches!(
+        store.toggle_life_check_in(&habit, tomorrow, today),
+        Err(Error::Validation("Choose a date on or before today"))
+    ));
+}

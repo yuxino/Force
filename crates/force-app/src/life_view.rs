@@ -11,13 +11,14 @@ use gpui_component::{
 use crate::{
     editor_dialog,
     label::single_line,
-    life_model::{CheckInMetric, LifeEdit, NextField, PreviousField},
+    life_model::{CheckInMetric, LifeEdit, NextField, PreviousField, habit_summary_label},
     model::{ForceView, Page},
     view::{
         CHART_BLUE, CHART_BLUE_HISTORY, CHART_BLUE_LIGHT, CHART_TEAL_DEEP, CHART_TEAL_LIGHT,
-        ControlState, DESTRUCTIVE, INK, LINE, MUTED, PAPER, SURFACE, button, choice_button,
-        control_icon, control_label, field, field_label, outlined_button, primary_button,
-        quiet_variant, record_timestamp, section_heading, surface_gradient, timer_font,
+        CONTROL_LINE, ControlState, DESTRUCTIVE, HABIT_DONE_BOTTOM, HABIT_DONE_TOP, INK, LINE,
+        MUTED, PAPER, SURFACE, button, choice_button, control_icon, control_label, field,
+        field_label, outlined_button, primary_button, quiet_variant, record_timestamp,
+        section_heading, surface_gradient, timer_font,
     },
 };
 
@@ -91,6 +92,11 @@ impl ForceView {
         };
         let id = item.id;
         let check_in = item.kind == LifeKind::CheckIn;
+        let check_in_count = board
+            .items
+            .iter()
+            .filter(|item| item.kind == LifeKind::CheckIn)
+            .count();
         let mut options = DISPLAY_MODULES
             .map(|(module, label)| (module, label, board.shows(module)))
             .to_vec();
@@ -106,7 +112,7 @@ impl ForceView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(field_label("事项").flex_shrink_0())
+                    .child(field_label("明细").flex_shrink_0())
                     .child(life_chart_picker(board, item, cx))
                     .child(div().flex_1())
                     .child(
@@ -168,6 +174,9 @@ impl ForceView {
                     )
                     .child(self.life_add_button(cx).flex_shrink_0()),
             )
+            .when(check_in_count > 1, |panel| {
+                panel.child(habits_overview(board, Local::now().date_naive()))
+            })
             .when(!any_visible, |panel| {
                 panel.child(crate::view::empty_hint("在「显示」中选择要看的内容。"))
             })
@@ -753,6 +762,99 @@ impl ForceView {
             .child(footer);
         editor_dialog::overlay("life-editor-overlay", window, panel)
     }
+}
+
+fn habits_overview(board: &LifeBoard, today: NaiveDate) -> Div {
+    let habits: Vec<&LifeItem> = board
+        .items
+        .iter()
+        .filter(|item| item.kind == LifeKind::CheckIn)
+        .collect();
+    let days: Vec<_> = (0..7)
+        .rev()
+        .filter_map(|age| today.checked_sub_days(Days::new(age)))
+        .collect();
+    div()
+        .debug_selector(|| "life-habits-overview".into())
+        .w_full()
+        .rounded(px(14.))
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
+        .p(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .w(px(170.))
+                        .flex_shrink_0()
+                        .child(section_heading("全部习惯").text_size(px(14.))),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .children(days.iter().map(|day| {
+                            div()
+                                .w(px(26.))
+                                .flex_shrink_0()
+                                .text_center()
+                                .text_size(px(10.))
+                                .line_height(px(16.))
+                                .text_color(rgb(MUTED))
+                                .child(day.format("%-m/%-d").to_string())
+                        })),
+                ),
+        )
+        .children(habits.iter().map(|item| {
+            let id = item.id;
+            div()
+                .debug_selector(move || format!("life-overview-row-{id}"))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .w(px(170.))
+                        .flex_shrink_0()
+                        .child(single_line(item.title.clone(), 14.).text_color(rgb(INK))),
+                )
+                .child(div().flex_1().min_w_0().child(
+                    single_line(habit_summary_label(item, today), 12.).text_color(rgb(MUTED)),
+                ))
+                .child(div().flex().items_center().gap(px(5.)).children(
+                    days.iter().enumerate().map(|(offset, day)| {
+                        let done = item.check_in_days().iter().any(|entry| entry.day == *day);
+                        let is_today = *day == today;
+                        div()
+                            .debug_selector(move || format!("life-overview-day-{id}-{offset}"))
+                            .size(px(26.))
+                            .flex_shrink_0()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(if is_today && !done {
+                                rgb(CONTROL_LINE)
+                            } else {
+                                rgba(0x00000000)
+                            })
+                            .bg(if done {
+                                surface_gradient(HABIT_DONE_TOP, HABIT_DONE_BOTTOM, 180.)
+                            } else {
+                                surface_gradient(0xf3f4f7, 0xebedf2, 180.)
+                            })
+                    }),
+                ))
+        }))
 }
 
 fn check_in_plot(item: &LifeItem, today: NaiveDate, metric: CheckInMetric) -> Div {

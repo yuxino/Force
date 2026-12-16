@@ -51,6 +51,32 @@ impl LifeEdit {
     }
 }
 
+pub(crate) fn habit_summary_label(item: &LifeItem, today: NaiveDate) -> String {
+    let summary = item.check_in_summary(today);
+    if summary.total_days == 0 {
+        "还没有打卡记录".to_owned()
+    } else if summary.streak_days == 0 {
+        let last = item
+            .check_in_days()
+            .iter()
+            .rev()
+            .find(|entry| entry.day <= today)
+            .map(|entry| entry.day.format("%m-%d").to_string())
+            .unwrap_or_else(|| "—".to_owned());
+        format!("上次打卡 {last} · 共 {} 天", summary.total_days)
+    } else {
+        format!(
+            "连续 {} 天 · 共 {} 天{}",
+            summary.streak_days,
+            summary.total_days,
+            summary
+                .minutes
+                .map(|minutes| format!(" · 累计 {minutes} 分钟"))
+                .unwrap_or_default()
+        )
+    }
+}
+
 pub(crate) struct LifeState {
     pub(crate) board: Option<LifeBoard>,
     pub(crate) metric: CheckInMetric,
@@ -176,11 +202,33 @@ impl ForceView {
             return;
         }
         let title = item.title.clone();
-        match self.write_life(
-            |store| store.record_life_check_in(&item, today, None, today),
-            cx,
-        ) {
-            Ok(()) => self.notify(format!("已打卡：{title}"), cx),
+        match self.write_life(|store| store.toggle_life_check_in(&item, today, today), cx) {
+            Ok(true) => self.notify(format!("已打卡：{title}"), cx),
+            Ok(false) => {}
+            Err(error) => self.notify(error, cx),
+        }
+    }
+
+    pub(crate) fn toggle_habit_day(&mut self, id: i64, day: NaiveDate, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        let Some(item) = self
+            .life
+            .board
+            .as_ref()
+            .and_then(|board| board.items.iter().find(|item| item.id == id))
+            .cloned()
+        else {
+            self.notify("这项坚持已不存在。", cx);
+            return;
+        };
+        if item.kind != LifeKind::CheckIn {
+            return;
+        }
+        let title = item.title.clone();
+        let day_label = day.format("%-m月%-d日");
+        match self.write_life(|store| store.toggle_life_check_in(&item, day, today), cx) {
+            Ok(true) => self.notify(format!("已打卡：{title} · {day_label}"), cx),
+            Ok(false) => self.notify(format!("已取消打卡：{title} · {day_label}"), cx),
             Err(error) => self.notify(error, cx),
         }
     }
@@ -567,6 +615,7 @@ fn life_error(error: Error) -> &'static str {
             "该日期已有一笔仅日期记录。"
         }
         Error::Validation("A habit with this name already exists") => "已有同名的打卡事项。",
+        Error::Validation("Choose a date on or before today") => "日期须在今天或之前。",
         Error::InvalidTransition | Error::NotFound => "事项已变更，请取消后重新打开。",
         _ => "保存失败。已有记录已保留，请重试。",
     }

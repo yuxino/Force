@@ -371,3 +371,77 @@ fn countdown_and_habit_cards_stay_compact(cx: &mut TestAppContext) {
     assert_eq!(habit_add.right(), habit_panel.right());
     assert!(row.size.height <= px(120.), "compact habit row: {row:?}");
 }
+
+#[gpui::test]
+fn habit_week_pills_toggle_check_ins_without_duplicating_records(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Habits);
+    manager.view.update(&mut manager.cx, |view, cx| {
+        view.store
+            .as_mut()
+            .unwrap()
+            .create_life_habit("示例习惯")
+            .unwrap();
+        view.refresh(cx);
+        view.refresh_life(cx);
+    });
+    settle(&mut manager);
+    let today = Local::now().date_naive();
+
+    manager.click("habit-day-0-6");
+    manager.view.read_with(&manager.cx, |view, _| {
+        let item = &view.life.board.as_ref().unwrap().items[0];
+        assert!(
+            item.check_in_days().iter().any(|entry| entry.day == today),
+            "clicking today's pill should check it in"
+        );
+        assert_eq!(
+            view.store
+                .as_ref()
+                .unwrap()
+                .daily_entries(today)
+                .unwrap()
+                .len(),
+            1
+        );
+    });
+    settle(&mut manager);
+
+    manager.click("habit-day-0-6");
+    manager.view.read_with(&manager.cx, |view, _| {
+        let item = &view.life.board.as_ref().unwrap().items[0];
+        assert!(
+            !item.check_in_days().iter().any(|entry| entry.day == today),
+            "clicking a checked pill should uncheck it"
+        );
+        assert_eq!(
+            view.store
+                .as_ref()
+                .unwrap()
+                .daily_entries(today)
+                .unwrap()
+                .len(),
+            1,
+            "unchecking should keep the underlying daily record"
+        );
+    });
+    settle(&mut manager);
+
+    manager.click("habit-day-0-6");
+    manager.view.read_with(&manager.cx, |view, _| {
+        let item = &view.life.board.as_ref().unwrap().items[0];
+        assert!(
+            item.check_in_days().iter().any(|entry| entry.day == today),
+            "clicking the pill again should recheck it"
+        );
+        assert_eq!(
+            view.store
+                .as_ref()
+                .unwrap()
+                .daily_entries(today)
+                .unwrap()
+                .len(),
+            1,
+            "rechecking should reuse the detached daily record"
+        );
+    });
+}

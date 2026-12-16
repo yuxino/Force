@@ -5,7 +5,7 @@ use gpui_component::{Icon, IconName, button::ButtonVariants};
 
 use crate::{
     countdown::{
-        COUNTDOWN_AMBER, countdown_accent, countdown_is_soon, countdown_is_urgent, countdown_label,
+        COUNTDOWN_AMBER, countdown_accent, countdown_is_soon, countdown_is_urgent,
         countdown_text_accent,
     },
     editor_dialog,
@@ -32,32 +32,7 @@ impl ForceView {
         let summary = if self.countdown_items.is_empty() {
             None
         } else {
-            let nearest = self
-                .countdown_items
-                .iter()
-                .filter(|item| item.target_date >= today)
-                .min_by_key(|item| item.target_date);
-            Some(match nearest {
-                Some(item) => {
-                    let days = (item.target_date - today).num_days();
-                    (
-                        format!(
-                            "{} 个日子 · {}",
-                            self.countdown_items.len(),
-                            countdown_label(days)
-                        ),
-                        if days <= 30 {
-                            countdown_text_accent(days)
-                        } else {
-                            MUTED
-                        },
-                    )
-                }
-                None => (
-                    format!("{} 个日子 · 都已过去", self.countdown_items.len()),
-                    MUTED,
-                ),
-            })
+            Some(format!("{} 个倒数日", self.countdown_items.len()))
         };
         let header = div()
             .debug_selector(|| "countdown-header".into())
@@ -65,18 +40,13 @@ impl ForceView {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .when_some(summary, |slot, (text, color)| {
-                        slot.debug_selector(|| "countdown-summary".into())
-                            .text_size(px(13.))
-                            .line_height(px(19.))
-                            .text_color(rgb(color))
-                            .child(text)
-                    }),
-            )
+            .child(div().flex_1().min_w_0().when_some(summary, |slot, text| {
+                slot.debug_selector(|| "countdown-summary".into())
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .text_color(rgb(MUTED))
+                    .child(text)
+            }))
             .child(
                 primary_button("countdown-add")
                     .debug_selector(|| "countdown-add".into())
