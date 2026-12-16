@@ -318,3 +318,56 @@ fn daily_prompt_and_countdown_grid_fit_the_minimum_window(cx: &mut TestAppContex
     assert!(manager.cx.debug_bounds("countdown-card-0").is_some());
     assert!(manager.cx.debug_bounds("countdown-card-2").is_some());
 }
+
+#[gpui::test]
+fn countdown_and_habit_cards_stay_compact(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Countdown);
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let today = Local::now().date_naive();
+        for (index, days) in [1_i64, 12, 94].into_iter().enumerate() {
+            view.store
+                .as_mut()
+                .unwrap()
+                .create_countdown(
+                    &format!("示例倒数日 {}", index + 1),
+                    today + Days::new(days as u64),
+                    "",
+                    view.now,
+                )
+                .unwrap();
+        }
+        view.refresh(cx);
+    });
+    settle(&mut manager);
+    let panel = manager.bounds("countdown-panel");
+    let header = manager.bounds("countdown-header");
+    let add = manager.bounds("countdown-add");
+    let summary = manager.bounds("countdown-summary");
+    let card = manager.bounds("countdown-card-0");
+    assert_eq!(header.right(), panel.right());
+    assert!(summary.right() < add.left());
+    assert_eq!(add.right(), panel.right());
+    assert!(
+        card.size.height <= px(130.),
+        "compact countdown card: {card:?}"
+    );
+
+    let mut habits = ManagerHarness::new_on_page(cx, 1040., 780., Page::Habits);
+    habits.view.update(&mut habits.cx, |view, cx| {
+        view.store
+            .as_mut()
+            .unwrap()
+            .create_life_habit("示例习惯")
+            .unwrap();
+        view.refresh(cx);
+        view.refresh_life(cx);
+    });
+    settle(&mut habits);
+    let habit_panel = habits.bounds("habits-panel");
+    let row = habits.bounds("habit-row-0");
+    let habit_summary = habits.bounds("habits-summary");
+    let habit_add = habits.bounds("habit-add");
+    assert!(habit_summary.right() < habit_add.left());
+    assert_eq!(habit_add.right(), habit_panel.right());
+    assert!(row.size.height <= px(120.), "compact habit row: {row:?}");
+}

@@ -52,6 +52,12 @@ pub(crate) fn countdown_is_urgent(days: i64) -> bool {
     days <= 7
 }
 
+/// Warm the card surface for the approaching month, leaving far-away dates
+/// calm and letting red/amber urgency read at a glance.
+pub(crate) fn countdown_is_soon(days: i64) -> bool {
+    (8..=30).contains(&days)
+}
+
 pub(crate) struct CountdownState {
     pub(crate) visible: bool,
     pub(crate) editing_id: Option<i64>,
@@ -318,8 +324,8 @@ fn countdown_error(error: &Error) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        COUNTDOWN_AMBER, COUNTDOWN_RED, countdown_accent, countdown_is_urgent, countdown_label,
-        countdown_text_accent,
+        COUNTDOWN_AMBER, COUNTDOWN_RED, countdown_accent, countdown_is_soon, countdown_is_urgent,
+        countdown_label, countdown_text_accent,
     };
     use crate::view::{CHART_BLUE, CHART_BLUE_TEXT, PAPER, contrast_ratio};
 
@@ -338,6 +344,10 @@ mod tests {
         assert_eq!(countdown_accent(31), CHART_BLUE);
         assert!(countdown_is_urgent(7));
         assert!(!countdown_is_urgent(8));
+        assert!(countdown_is_soon(8));
+        assert!(countdown_is_soon(30));
+        assert!(!countdown_is_soon(7));
+        assert!(!countdown_is_soon(31));
     }
 
     #[test]

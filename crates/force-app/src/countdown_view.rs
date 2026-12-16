@@ -4,7 +4,10 @@ use gpui::{prelude::*, *};
 use gpui_component::{Icon, IconName, button::ButtonVariants};
 
 use crate::{
-    countdown::{countdown_accent, countdown_is_urgent, countdown_label, countdown_text_accent},
+    countdown::{
+        COUNTDOWN_AMBER, countdown_accent, countdown_is_soon, countdown_is_urgent, countdown_label,
+        countdown_text_accent,
+    },
     editor_dialog,
     label::single_line,
     model::ForceView,
@@ -14,7 +17,7 @@ use crate::{
     },
 };
 
-const CARD_GAP: f32 = 16.;
+const CARD_GAP: f32 = 14.;
 
 impl ForceView {
     pub(crate) fn countdown_panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -26,33 +29,53 @@ impl ForceView {
         } else {
             content_width
         };
+        let summary = if self.countdown_items.is_empty() {
+            None
+        } else {
+            let nearest = self
+                .countdown_items
+                .iter()
+                .filter(|item| item.target_date >= today)
+                .min_by_key(|item| item.target_date);
+            Some(match nearest {
+                Some(item) => {
+                    let days = (item.target_date - today).num_days();
+                    (
+                        format!(
+                            "{} 个日子 · {}",
+                            self.countdown_items.len(),
+                            countdown_label(days)
+                        ),
+                        if days <= 30 {
+                            countdown_text_accent(days)
+                        } else {
+                            MUTED
+                        },
+                    )
+                }
+                None => (
+                    format!("{} 个日子 · 都已过去", self.countdown_items.len()),
+                    MUTED,
+                ),
+            })
+        };
         let header = div()
-            .w_full()
+            .debug_selector(|| "countdown-header".into())
+            .w(px(content_width))
             .flex()
-            .items_end()
-            .justify_between()
-            .gap(px(16.))
+            .items_center()
+            .gap(px(12.))
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .line_height(px(24.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK))
-                            .child("重要的日子"),
-                    )
-                    .child(
-                        div()
+                    .when_some(summary, |slot, (text, color)| {
+                        slot.debug_selector(|| "countdown-summary".into())
                             .text_size(px(13.))
                             .line_height(px(19.))
-                            .text_color(rgb(MUTED))
-                            .child("给不能忘记的日子一点紧迫感。"),
-                    ),
+                            .text_color(rgb(color))
+                            .child(text)
+                    }),
             )
             .child(
                 primary_button("countdown-add")
@@ -71,7 +94,7 @@ impl ForceView {
             div()
                 .debug_selector(|| "countdown-empty".into())
                 .w_full()
-                .min_h(px(250.))
+                .min_h(px(220.))
                 .rounded(px(18.))
                 .border_1()
                 .border_color(rgb(LINE))
@@ -127,7 +150,7 @@ impl ForceView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(20.))
+            .gap(px(14.))
             .child(header)
             .child(body)
             .into_any_element()
@@ -144,7 +167,17 @@ impl ForceView {
         let days = (item.target_date - today).num_days();
         let accent = countdown_accent(days);
         let urgent = countdown_is_urgent(days);
+        let soon = countdown_is_soon(days);
         let count = if days < 0 { -days } else { days };
+        let (lead, tail) = if days < 0 {
+            ("已过", "天")
+        } else if days == 0 {
+            ("", "今天")
+        } else if days <= 7 {
+            ("只剩", "天")
+        } else {
+            ("还有", "天")
+        };
         let weekday = match item.target_date.weekday() {
             chrono::Weekday::Mon => "周一",
             chrono::Weekday::Tue => "周二",
@@ -163,16 +196,27 @@ impl ForceView {
         let total_days = (item.target_date - created_date).num_days().max(1);
         let elapsed_days = (today - created_date).num_days().clamp(0, total_days);
         let progress = (elapsed_days as f32 / total_days as f32).clamp(0., 1.);
-        let bar_width = (width - 38.) * progress;
+        let bar_width = ((width - 28.) * progress).max(if progress > 0. { 2. } else { 0. });
         let border = if urgent {
             rgba((DESTRUCTIVE << 8) | 0x40)
+        } else if soon {
+            rgba((COUNTDOWN_AMBER << 8) | 0x40)
         } else {
             rgba(0x00000014)
         };
         let background = if urgent {
             surface_gradient(0xfffcfb, 0xfff1ee, 180.)
+        } else if soon {
+            surface_gradient(0xfffdf8, 0xfff6e8, 180.)
         } else {
             surface_gradient(0xffffff, 0xf7f8fb, 180.)
+        };
+        let icon_background = if urgent {
+            surface_gradient(0xfce8e2, 0xf7d6ce, 180.)
+        } else if soon {
+            surface_gradient(0xf9ead2, 0xf3dcc0, 180.)
+        } else {
+            surface_gradient(0xedf0f5, 0xe0e5ee, 180.)
         };
         let edit = button(("countdown-edit", item.id as u64))
             .debug_selector({
@@ -180,8 +224,8 @@ impl ForceView {
                 move || format!("countdown-edit-{id}")
             })
             .custom(quiet_variant(cx))
-            .h(px(28.))
-            .px(px(6.))
+            .h(px(26.))
+            .px(px(4.))
             .child(control_label("编辑", MUTED))
             .on_click(cx.listener({
                 let id = item.id;
@@ -193,25 +237,50 @@ impl ForceView {
                 move || format!("countdown-delete-{id}")
             })
             .custom(quiet_variant(cx))
-            .h(px(28.))
-            .px(px(6.))
+            .h(px(26.))
+            .px(px(4.))
             .child(control_label("删除", MUTED))
             .on_click(cx.listener({
                 let id = item.id;
                 move |this, _, window, cx| this.delete_countdown(id, window, cx)
             }));
-        let mut card = div()
+        let meta = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(single_line(date_label, 12.).text_color(rgb(MUTED)))
+            .when(!item.note.trim().is_empty(), |column| {
+                column.child(single_line(item.note.clone(), 12.).text_color(rgb(MUTED)))
+            })
+            .child(
+                div()
+                    .w_full()
+                    .h(px(4.))
+                    .rounded(px(2.))
+                    .bg(rgba(0x1d1d1f14))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(px(bar_width))
+                            .rounded(px(2.))
+                            .bg(rgb(accent)),
+                    ),
+            );
+        div()
             .debug_selector(move || format!("countdown-card-{index}"))
             .w(px(width))
             .flex_shrink_0()
-            .rounded(px(18.))
+            .rounded(px(14.))
             .border_1()
             .border_color(border)
             .bg(background)
-            .p(px(18.))
+            .p(px(14.))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(8.))
             .child(
                 div()
                     .w_full()
@@ -220,108 +289,80 @@ impl ForceView {
                     .gap(px(8.))
                     .child(
                         div()
-                            .size(px(34.))
+                            .size(px(28.))
                             .flex_shrink_0()
-                            .rounded(px(10.))
-                            .bg(if urgent {
-                                surface_gradient(0xfce8e2, 0xf7d6ce, 180.)
-                            } else {
-                                surface_gradient(0xedf0f5, 0xe0e5ee, 180.)
-                            })
+                            .rounded(px(8.))
+                            .bg(icon_background)
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(control_icon(
-                                Icon::new(IconName::Bell).size(px(16.)),
+                                Icon::new(IconName::Bell).size(px(14.)),
                                 accent,
                             )),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .line_height(px(18.))
-                            .text_color(rgb(MUTED))
-                            .child(date_label),
+                        div().flex_1().min_w_0().child(
+                            single_line(item.title.clone(), 16.)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(INK)),
+                        ),
                     )
                     .child(edit)
                     .child(delete),
             )
             .child(
-                single_line(item.title.clone(), 18.)
-                    .w(px((width - 36.).max(120.)))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(INK)),
-            )
-            .when(!item.note.trim().is_empty(), |card| {
-                card.child(
-                    single_line(item.note.clone(), 13.)
-                        .w(px((width - 36.).max(120.)))
-                        .text_color(rgb(MUTED)),
-                )
-            })
-            .child(
                 div()
                     .w_full()
                     .flex()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(54.))
-                            .line_height(px(58.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(accent))
-                            .child(count.to_string()),
-                    )
-                    .child(
-                        div()
-                            .pb(px(10.))
-                            .text_size(px(15.))
-                            .text_color(rgb(MUTED))
-                            .child("天"),
-                    )
-                    .child(div().flex_1())
+                    .items_center()
+                    .gap(px(10.))
                     .child(
                         div()
                             .debug_selector({
                                 let id = item.id;
                                 move || format!("countdown-days-{id}")
                             })
-                            .pb(px(10.))
-                            .text_size(px(13.))
-                            .line_height(px(18.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(countdown_text_accent(days)))
-                            .child(countdown_label(days)),
-                    ),
+                            .flex_shrink_0()
+                            .flex()
+                            .items_end()
+                            .gap(px(5.))
+                            .when(!lead.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .pb(px(8.))
+                                        .text_size(px(13.))
+                                        .line_height(px(18.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(countdown_text_accent(days)))
+                                        .child(lead),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(if days == 0 { 36. } else { 50. }))
+                                    .line_height(px(if days == 0 { 42. } else { 56. }))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(accent))
+                                    .child(if days == 0 {
+                                        "今天".to_owned()
+                                    } else {
+                                        count.to_string()
+                                    }),
+                            )
+                            .when(days != 0, |row| {
+                                row.child(
+                                    div()
+                                        .pb(px(8.))
+                                        .text_size(px(14.))
+                                        .line_height(px(20.))
+                                        .text_color(rgb(MUTED))
+                                        .child(tail),
+                                )
+                            }),
+                    )
+                    .child(meta),
             )
-            .child(
-                div()
-                    .w_full()
-                    .h(px(6.))
-                    .rounded(px(3.))
-                    .bg(rgba(0x1d1d1f14))
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .h_full()
-                            .w(px(bar_width.max(if progress > 0. { 2. } else { 0. })))
-                            .rounded(px(3.))
-                            .bg(rgb(accent)),
-                    ),
-            );
-        if urgent {
-            card = card.child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(rgb(accent))
-                    .child("时间不多了，今天也向它靠近一点。"),
-            );
-        }
-        card
     }
 
     pub(crate) fn countdown_editor(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

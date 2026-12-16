@@ -38,6 +38,25 @@ impl ForceView {
             .iter()
             .filter(|item| item.kind == LifeKind::CheckIn)
             .collect();
+        let done_today = habits
+            .iter()
+            .filter(|item| item.check_in_days().iter().any(|entry| entry.day == today))
+            .count();
+        let summary = if habits.is_empty() {
+            None
+        } else if done_today == habits.len() {
+            Some((
+                format!("{} 个习惯 · 今天全部完成", habits.len()),
+                HABIT_DONE_BOTTOM,
+            ))
+        } else if done_today == 0 {
+            Some((format!("{} 个习惯 · 今天还没打卡", habits.len()), MUTED))
+        } else {
+            Some((
+                format!("{} 个习惯 · 今天完成 {} 个", habits.len(), done_today),
+                MUTED,
+            ))
+        };
         let add = primary_button("habit-add")
             .debug_selector(|| "habit-add".into())
             .h(px(36.))
@@ -51,37 +70,26 @@ impl ForceView {
         let header = div()
             .w_full()
             .flex()
-            .items_end()
-            .justify_between()
-            .gap(px(16.))
+            .items_center()
+            .gap(px(12.))
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .line_height(px(24.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INK))
-                            .child("每天坚持"),
-                    )
-                    .child(
-                        div()
+                    .when_some(summary, |slot, (text, color)| {
+                        slot.debug_selector(|| "habits-summary".into())
                             .text_size(px(13.))
                             .line_height(px(19.))
-                            .text_color(rgb(MUTED))
-                            .child("每天问自己一句：今天做了吗？做了就会出现在日历当天。"),
-                    ),
+                            .text_color(rgb(color))
+                            .child(text)
+                    }),
             )
             .child(add);
         let body: AnyElement = if habits.is_empty() {
             div()
                 .debug_selector(|| "habits-empty".into())
                 .w_full()
-                .min_h(px(250.))
+                .min_h(px(220.))
                 .rounded(px(18.))
                 .border_1()
                 .border_color(rgb(LINE))
@@ -123,7 +131,7 @@ impl ForceView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(px(10.))
                 .children(
                     habits
                         .iter()
@@ -137,7 +145,7 @@ impl ForceView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(20.))
+            .gap(px(14.))
             .child(header)
             .child(body)
             .into_any_element()
@@ -223,24 +231,27 @@ impl ForceView {
         let today_action: AnyElement = if today_done {
             div()
                 .flex_shrink_0()
-                .h(px(34.))
-                .px(px(12.))
-                .rounded(px(9.))
+                .h(px(32.))
+                .px(px(10.))
+                .rounded(px(8.))
                 .border_1()
-                .border_color(rgb(CONTROL_LINE))
-                .bg(surface_gradient(0xe9eaef, 0xdddfe6, 180.))
+                .border_color(rgba((HABIT_DONE_BOTTOM << 8) | 0x40))
+                .bg(surface_gradient(0xeaf2f0, 0xdce9e5, 180.))
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .child(control_icon(Icon::new(IconName::Check).size(px(13.)), INK))
+                .child(control_icon(
+                    Icon::new(IconName::Check).size(px(13.)),
+                    HABIT_DONE_BOTTOM,
+                ))
                 .child(control_label("今天已打卡", INK))
                 .into_any_element()
         } else {
             button(("habit-check", id as u64))
                 .debug_selector(move || format!("habit-check-{id}"))
                 .custom(quiet_variant(cx))
-                .h(px(34.))
-                .px(px(12.))
+                .h(px(32.))
+                .px(px(10.))
                 .rounded(px(8.))
                 .border_1()
                 .border_color(rgb(CONTROL_LINE))
@@ -257,32 +268,36 @@ impl ForceView {
             .debug_selector(move || format!("habit-row-{index}"))
             .w_full()
             .min_w_0()
-            .rounded(px(18.))
+            .rounded(px(14.))
             .border_1()
             .border_color(rgb(LINE))
             .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
-            .p(px(18.))
+            .p(px(14.))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(8.))
             .child(
                 div()
                     .w_full()
                     .flex()
-                    .items_start()
-                    .gap(px(12.))
+                    .items_center()
+                    .gap(px(10.))
                     .child(
                         div()
-                            .size(px(38.))
+                            .size(px(30.))
                             .flex_shrink_0()
-                            .rounded(px(11.))
-                            .bg(surface_gradient(0xedf0f5, 0xe0e5ee, 180.))
+                            .rounded(px(9.))
+                            .bg(if today_done {
+                                surface_gradient(0xeaf2f0, 0xdce9e5, 180.)
+                            } else {
+                                surface_gradient(0xedf0f5, 0xe0e5ee, 180.)
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(control_icon(
-                                Icon::new(IconName::CircleCheck).size(px(18.)),
-                                INK,
+                                Icon::new(IconName::CircleCheck).size(px(15.)),
+                                if today_done { HABIT_DONE_BOTTOM } else { INK },
                             )),
                     )
                     .child(
@@ -291,59 +306,59 @@ impl ForceView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(px(1.))
                             .child(
                                 single_line(item.title.clone(), 16.)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(INK)),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(px(18.))
-                                    .text_color(rgb(MUTED))
-                                    .child(detail),
-                            ),
+                            .child(single_line(detail, 12.).text_color(rgb(MUTED))),
                     )
                     .child(today_action),
             )
-            .child(day_pills)
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .justify_end()
-                    .gap(px(4.))
+                    .gap(px(8.))
+                    .child(day_pills)
+                    .child(div().flex_1())
                     .child(
-                        button(("habit-backfill", id as u64))
-                            .debug_selector(move || format!("habit-backfill-{id}"))
-                            .custom(quiet_variant(cx))
-                            .h(px(28.))
-                            .px(px(8.))
-                            .child(control_label("补打卡", MUTED))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.begin_life_editor(
-                                    LifeEdit::Record(backfill_item.clone(), None),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        button(("habit-edit", id as u64))
-                            .debug_selector(move || format!("habit-edit-{id}"))
-                            .custom(quiet_variant(cx))
-                            .h(px(28.))
-                            .px(px(8.))
-                            .child(control_label("编辑", MUTED))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.begin_life_editor(
-                                    LifeEdit::Edit(edit_item.clone()),
-                                    window,
-                                    cx,
-                                );
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(
+                                button(("habit-backfill", id as u64))
+                                    .debug_selector(move || format!("habit-backfill-{id}"))
+                                    .custom(quiet_variant(cx))
+                                    .h(px(26.))
+                                    .px(px(6.))
+                                    .child(control_label("补打卡", MUTED))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.begin_life_editor(
+                                            LifeEdit::Record(backfill_item.clone(), None),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                button(("habit-edit", id as u64))
+                                    .debug_selector(move || format!("habit-edit-{id}"))
+                                    .custom(quiet_variant(cx))
+                                    .h(px(26.))
+                                    .px(px(6.))
+                                    .child(control_label("编辑", MUTED))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.begin_life_editor(
+                                            LifeEdit::Edit(edit_item.clone()),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     ),
             )
     }
