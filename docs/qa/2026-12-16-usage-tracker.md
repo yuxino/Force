@@ -1,7 +1,7 @@
 # Force 使用追踪、自由浮窗与新薄荷肖像验收
 
 - 日期：2026-12-16
-- 分支：`feat/usage-tracker`（基于 `main` / v0.4.0）
+- 分支：`feat/usage-tracker`（基于 `main` / v0.4.0），合入并发布为 **v0.5.0**
 - 结果：源码检查、UI 回归、原生 `Force Dev` 预览、签名正式构建和本机正式应用替换通过
 
 ## 本次改动
@@ -10,7 +10,7 @@
 - **真实使用口径**：仅当前台且未达到空闲阈值的前台应用进入统计；macOS 仅普通激活策略应用并排除权限提示、Dock、控制中心、登录窗口等系统辅助进程；Windows 排除已知系统壳/后台进程。汇总文案为“用过的应用”，与“正在运行的应用”区分。
 - **更多有用数据**：应用真实图标与回退首字母、应用段数/平均时长、范围洞察（段数/平均/最长/高峰小时）、`现在在看` 实时卡片、`最近在看` 最近 8 段、24 小时 `使用时段` 分布；窗口标题排行在获授权时显示。
 - **移除贴边吸附**：删除薄荷浮窗的屏幕边缘吸附检测、贴边把手素材/布局、相关测试、文档与嵌入资源；浮窗保持自由拖动，展开仅在屏幕工作区内夹取。
-- **新薄荷主形象**：用 Google Gemini Flow 以旧头像作为风格参考重新生成同风格头像，导出 `mint-portrait.png`、`logo.png`、`wordmark*.png`、`icon.png`、`Force.icns`、`Force.ico`；随后把悬浮薄荷钟换成同一纸偶角色的全身图 `mint-mascot.png`，并按用户反馈把下装改为薄荷到奶油色渐变的层叠撕纸短裙、白色短袜与薄荷色圆头鞋，用 Flow 图像编辑只改眼睛得到 `mint-mascot-blink.png` 闭眼帧（最终导出仅眼部差异），导出 `mascot-clock.png` / `mascot-blink.png`（304×448）。两张 README 封面也同步替换右侧插画为新的短裙全身角色，左侧文字与底部色条保持不变。应用图标、Dock 图标、侧栏 logo/字标与悬浮钟现为同一 Flow 生成的手作撕纸纸偶角色。
+- **新薄荷主形象**：用 Google Gemini Flow 以旧头像作为风格参考重新生成同风格头像，导出 `mint-portrait.png`、`logo.png`、`wordmark*.png`、`icon.png`、`Force.icns`、`Force.ico`；随后把悬浮薄荷钟换成同一纸偶角色的全身图 `mint-mascot.png`，并按用户偏好把下装改为奶油白到淡薄荷色渐变的及踝层叠撕纸长裙、白色短袜与薄荷色圆头鞋，用 Flow 图像编辑只改眼睛得到 `mint-mascot-blink.png` 闭眼帧（最终导出仅眼部差异），导出 `mascot-clock.png` / `mascot-blink.png`（304×448）。两张 README 封面也同步替换右侧插画为新的长裙全身角色，左侧文字与底部色条保持不变。应用图标、Dock 图标、侧栏 logo/字标与悬浮钟现为同一 Flow 生成的手作撕纸纸偶角色。
 
 ## 自动检查
 
@@ -33,7 +33,7 @@
 
 ## 构建与正式安装
 
-- `scripts/build-macos.sh --production` 通过并签名；bundle 为 `Force 0.4.0`，bundle id `app.yuxino.force`，签名身份 `Apple Development: nbsawz@gmail.com (59X76VS7L6)`。
-- `build/Force.app` 可执行文件 SHA-256：`81706ee6518520c8086ece1bbe67e3bbe25a6e66f1d603d5678501253783e855`。
-- `/Applications/Force.app` 已通过暂存目录原子替换；安装副本与构建副本 SHA-256 一致，`codesign --verify --deep --strict` 通过，`force --version` 输出 `Force 0.4.0`；重新启动后管理窗口与 88×128 浮窗均出现，用户正式数据未被改动。`Force.icns` 在源码、构建和安装副本中的 SHA-256 均为 `44abff43e94517855744cd7d3448151cc95c0a69d279a054e9d434dc9a67d654`。
-- 未发布 GitHub Release、未推送分支；本地版本号保持 `0.4.0`，发布准备另行进行。
+- `scripts/build-macos.sh --production` 通过并签名；bundle 为 `Force 0.5.0`，bundle id `app.yuxino.force`，签名身份 `Apple Development: nbsawz@gmail.com (59X76VS7L6)`。
+- `build/Force.app` 可执行文件 SHA-256：`ee9ff602171480e41a970f54b0a91ab0c38c6204924b8cc8ae5ba14c9450442a`。
+- `/Applications/Force.app` 已通过暂存目录原子替换；安装副本与构建副本 SHA-256 一致，`codesign --verify --deep --strict` 通过，`force --version` 输出 `Force 0.5.0`；重新启动后管理窗口与 88×128 浮窗均出现，用户正式数据未被改动。`Force.icns` 在源码、构建和安装副本中的 SHA-256 均为 `44abff43e94517855744cd7d3448151cc95c0a69d279a054e9d434dc9a67d654`。
+- 已合并 `main`、打标签 `v0.5.0` 并推送，GitHub Release 由 Release 工作流构建四平台安装包后发布（见下节）。

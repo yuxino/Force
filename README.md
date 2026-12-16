@@ -1,9 +1,9 @@
 <p align="center">
   <a href="assets/readme-cover.png#gh-light-mode-only">
-    <img src="assets/readme-cover.png" width="100%" alt="Force — 今天的事，先记下来。慢慢来就行。下方写着：不用账号的桌面日历与专注计时工具。右侧是手作撕纸纸偶薄荷，穿薄荷色纸裙、抱着薄荷色小闹钟。" />
+    <img src="assets/readme-cover.png" width="100%" alt="Force — 今天的事，先记下来。慢慢来就行。下方写着：不用账号的桌面日历与专注计时工具。右侧是手作撕纸纸偶薄荷，穿薄荷色长裙、抱着薄荷色小闹钟。" />
   </a>
   <a href="assets/readme-cover-dark.png#gh-dark-mode-only">
-    <img src="assets/readme-cover-dark.png" width="100%" alt="Force — 今天的事，先记下来。慢慢来就行。下方写着：不用账号的桌面日历与专注计时工具。右侧是手作撕纸纸偶薄荷，穿薄荷色纸裙、抱着薄荷色小闹钟。" />
+    <img src="assets/readme-cover-dark.png" width="100%" alt="Force — 今天的事，先记下来。慢慢来就行。下方写着：不用账号的桌面日历与专注计时工具。右侧是手作撕纸纸偶薄荷，穿薄荷色长裙、抱着薄荷色小闹钟。" />
   </a>
 </p>
 
