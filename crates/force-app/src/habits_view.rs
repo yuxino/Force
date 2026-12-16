@@ -3,7 +3,7 @@
 use chrono::{Datelike, Days, Local, NaiveDate};
 use force_core::{LifeItem, LifeKind};
 use gpui::{prelude::*, *};
-use gpui_component::{Icon, IconName, button::ButtonVariants};
+use gpui_component::{Icon, IconName, button::ButtonVariants, tooltip::Tooltip};
 
 use crate::{
     label::single_line,
@@ -180,6 +180,15 @@ impl ForceView {
         for (offset, day) in days.into_iter().enumerate() {
             let done = item.check_in_days().iter().any(|entry| entry.day == day);
             let is_today = day == today;
+            let hint = format!(
+                "{} · {}",
+                day.format("%Y-%m-%d"),
+                if done {
+                    "点击取消打卡"
+                } else {
+                    "点击打卡"
+                }
+            );
             day_pills = day_pills.child(
                 div()
                     .id(("habit-day", id as u64 * 16 + offset as u64))
@@ -208,6 +217,7 @@ impl ForceView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_habit_day(id, day, cx);
                     }))
+                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
                     .child(day.day().to_string()),
             );
         }
