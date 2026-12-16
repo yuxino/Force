@@ -279,7 +279,7 @@ impl FloatingStrip {
     fn begin_face_press(
         &mut self,
         event: &MouseDownEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Dropping an earlier task cancels its release polling. The serial also
@@ -295,7 +295,7 @@ impl FloatingStrip {
         {
             // TestPlatform has no native event, but ordinary click-to-expand
             // must still work there. Only a real drag requires this event.
-            self.drag_event = platform::capture_window_drag(window).ok();
+            self.drag_event = platform::capture_window_drag(_window).ok();
         }
         cx.notify();
     }
