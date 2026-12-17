@@ -2,7 +2,7 @@
 
 - 日期：2026-12-16
 - 分支：`feat/usage-tracker`（基于 `main` / v0.4.0），合入并发布为 **v0.5.0**
-- 结果：源码检查、UI 回归、原生 `Force Dev` 预览、签名正式构建和本机正式应用替换通过
+- 结果：源码检查、UI 回归、原生 `Force Dev` 预览、签名正式构建、本机正式应用替换与 GitHub Release v0.5.0 发布全部通过
 
 ## 本次改动
 
@@ -37,3 +37,16 @@
 - `build/Force.app` 可执行文件 SHA-256：`ee9ff602171480e41a970f54b0a91ab0c38c6204924b8cc8ae5ba14c9450442a`。
 - `/Applications/Force.app` 已通过暂存目录原子替换；安装副本与构建副本 SHA-256 一致，`codesign --verify --deep --strict` 通过，`force --version` 输出 `Force 0.5.0`；重新启动后管理窗口与 88×128 浮窗均出现，用户正式数据未被改动。`Force.icns` 在源码、构建和安装副本中的 SHA-256 均为 `44abff43e94517855744cd7d3448151cc95c0a69d279a054e9d434dc9a67d654`。
 - 已合并 `main`、打标签 `v0.5.0` 并推送，GitHub Release 由 Release 工作流构建四平台安装包后发布（见下节）。
+
+## GitHub Release v0.5.0
+
+- **v0.5.0 已发布**：<https://github.com/yuxino/Force/releases/tag/v0.5.0>，发布时间 `2026-12-17T04:30:14Z`；非 draft、非 prerelease，已确认为 Latest。发布说明即 `docs/releases/v0.5.0.md`（双语）。
+- 发布提交为 `3f71cf6`：`main` 从 `fa0a1a7` 快进合并整个 `feat/usage-tracker`，随后打标签 `v0.5.0` 并推送；`Cargo.toml`、`Cargo.lock` 中 `force-app` / `force-core` 均为 `0.5.0`。
+- 首次 Release 运行的 Windows / Linux 安装包一次成功；两个 macOS job 在 runner 队列中等待 15 分钟后被取消（未分配到 runner，实际未开始构建）。`gh run rerun --failed` 重跑（attempt 2）后四个平台全部成功，`publish` job 通过并发布。
+- 发布资产完整：`Force-v0.5.0-macos-aarch64.dmg`、`Force-v0.5.0-macos-x86_64.dmg`、`Force-v0.5.0-windows-x86_64.zip`、`Force-v0.5.0-linux-x86_64.tar.gz`、`SHA256SUMS`；从 Release 下载后 `shasum -a 256 -c SHA256SUMS` 四项全部 OK。
+  - macOS aarch64 DMG：`a0891ccd9f27e17a075cf19f650186026eea5b9a476b73e829a82b560e35d853`
+  - macOS x86_64 DMG：`1b6556a582bd8a5b80c4c4bfb3dce827fafbbd2aaa603ff0643baa6a2345a071`
+  - Windows x86_64 ZIP：`12d709e749c623f0f9fb7d8cac3308a4cb58b41ca1bb805df7eaa4d83cd78137`
+  - Linux x86_64 tar.gz：`325153ef2b94f3e2b09708a19c68c6d37e65a2d9a02ab192edab5e4e6f9b0dfe`
+- `main` 上另有一个小修 `9d284de`：`floating_view.rs::begin_face_press` 的 `window` 参数在非 macOS 下未使用，Windows/Linux 的 clippy 会报错，改名为 `_window`（纯改名，不改变任何平台的行为）。该提交在标签之后，不改变发布提交与资产；`main` 的 `Check` 工作流（三平台）重跑后全绿。
+- 本地 `/Applications/Force.app` 为 Apple Development 签名的正式构建（SHA-256 `ee9ff602171480e41a970f54b0a91ab0c38c6204924b8cc8ae5ba14c9450442a`），与 CI 发布的 ad-hoc DMG 相互独立。
