@@ -27,6 +27,7 @@ const PROMPT_FILE: &str = "daily_prompt.txt";
 pub(crate) struct DailyPromptState {
     pub(crate) visible: bool,
     pub(crate) prompt_day: Option<NaiveDate>,
+    pub(crate) scroll: ScrollHandle,
     last_shown_on: Option<NaiveDate>,
     pub(crate) focus_handle: FocusHandle,
 }
@@ -36,6 +37,7 @@ impl DailyPromptState {
         Self {
             visible: false,
             prompt_day: None,
+            scroll: ScrollHandle::new(),
             last_shown_on: read_prompt_day(data_dir),
             focus_handle: cx.focus_handle(),
         }
@@ -81,6 +83,8 @@ impl ForceView {
         if self.countdown_items.is_empty() && !has_habits {
             return;
         }
+        // A new day reuses this state, so reopen the prompt at the top.
+        self.daily_prompt.scroll.set_offset(point(px(0.), px(0.)));
         self.daily_prompt.visible = true;
         self.daily_prompt.prompt_day = Some(today);
         cx.notify();
@@ -139,9 +143,10 @@ impl ForceView {
             .icon(control_icon(IconName::Close, MUTED))
             .tooltip("今天知道了")
             .on_click(cx.listener(|this, _, window, cx| this.dismiss_daily_prompt(window, cx)));
-        let prompt_scroll = gpui::ScrollHandle::new();
+        // Keep one handle for the prompt's lifetime. A handle created per render
+        // would reset the wheel offset on every frame and the list could not scroll.
         let mut content =
-            editor_dialog::fields("daily-prompt-fields", &prompt_scroll).max_h(px(430.));
+            editor_dialog::fields("daily-prompt-fields", &self.daily_prompt.scroll).max_h(px(430.));
         if !countdowns.is_empty() {
             content = content.child(section_heading("倒数日")).child(
                 div().w_full().flex().flex_col().gap(px(8.)).children(

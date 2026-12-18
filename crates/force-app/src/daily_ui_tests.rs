@@ -320,6 +320,88 @@ fn daily_prompt_and_countdown_grid_fit_the_minimum_window(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn daily_prompt_scrolls_long_habit_list_and_keeps_offset_across_renders(cx: &mut TestAppContext) {
+    for (width, height) in [(1040., 780.), (780., 620.)] {
+        let mut manager = ManagerHarness::new_on_page(cx, width, height, Page::Agenda);
+        let last_id = manager.view.update(&mut manager.cx, |view, cx| {
+            let mut last_id = 0;
+            {
+                let store = view.store.as_mut().unwrap();
+                for index in 0..8 {
+                    last_id = store
+                        .create_life_habit(&format!("示例习惯 {}", index + 1))
+                        .unwrap();
+                }
+            }
+            view.refresh(cx);
+            view.refresh_life(cx);
+            view.maybe_show_daily_prompt(cx);
+            assert!(view.daily_prompt.visible);
+            last_id
+        });
+        settle(&mut manager);
+        let fields = manager.bounds("daily-prompt-fields");
+        let prompt = manager.bounds("daily-prompt");
+        let last_selector: &'static str =
+            Box::leak(format!("daily-habit-{last_id}").into_boxed_str());
+        let hidden = manager.bounds(last_selector);
+        assert!(
+            hidden.bottom() > fields.bottom() + px(1.),
+            "{width}x{height}: the last habit should start below the scroll viewport: {hidden:?} vs {fields:?}"
+        );
+        assert_eq!(
+            manager
+                .view
+                .read_with(&manager.cx, |view, _| view.daily_prompt.scroll.offset()),
+            gpui::point(px(0.), px(0.))
+        );
+
+        manager.scroll("daily-prompt-fields", -120.);
+        let offset = manager
+            .view
+            .read_with(&manager.cx, |view, _| view.daily_prompt.scroll.offset());
+        assert!(
+            offset.y < px(0.),
+            "{width}x{height}: wheel input should move the habit list: {offset:?}"
+        );
+        let shifted = manager.bounds(last_selector);
+        assert!(
+            shifted.top() < hidden.top(),
+            "{width}x{height}: rendered rows must follow the scroll offset: {shifted:?} vs {hidden:?}"
+        );
+
+        // Any other refresh re-renders the prompt. A handle recreated per
+        // frame would drop the offset here and snap the list back to the top.
+        settle(&mut manager);
+        assert_eq!(
+            manager
+                .view
+                .read_with(&manager.cx, |view, _| view.daily_prompt.scroll.offset()),
+            offset
+        );
+        assert_eq!(manager.bounds(last_selector), shifted);
+
+        manager.scroll("daily-prompt-fields", -2_000.);
+        let (offset, max_offset) = manager.view.read_with(&manager.cx, |view, _| {
+            (
+                view.daily_prompt.scroll.offset(),
+                view.daily_prompt.scroll.max_offset(),
+            )
+        });
+        assert_eq!(offset.y, -max_offset.height, "{width}x{height}");
+        let last = manager.bounds(last_selector);
+        assert!(
+            last.top() >= fields.top() - px(1.) && last.bottom() <= fields.bottom() + px(1.),
+            "{width}x{height}: the last habit should be reachable: {last:?} vs {fields:?}"
+        );
+        let actions = manager.bounds("daily-prompt-actions");
+        assert!(actions.bottom() <= prompt.bottom());
+        assert!(prompt.bottom() <= px(height));
+        manager.click("daily-prompt-close");
+    }
+}
+
+#[gpui::test]
 fn countdown_and_habit_cards_stay_compact(cx: &mut TestAppContext) {
     let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Countdown);
     manager.view.update(&mut manager.cx, |view, cx| {
