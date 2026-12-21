@@ -126,6 +126,7 @@ impl ForceView {
         // Keep date changes consistent with the records calendar, including its
         // search/filter state. Normal navigation preserves suspended editors.
         self.analysis.expanded_day = None;
+        self.panel_scroll[1].set_offset(gpui::Point::default());
         self.select_record_date(date, cx);
         self.navigate(Page::Records, window, cx);
     }

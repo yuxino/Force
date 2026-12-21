@@ -38,11 +38,33 @@ impl ForceView {
                     })),
             )
             .child(
-                div()
+                button("record-date-label")
                     .debug_selector(|| "record-date-label".into())
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.record_date.format("%Y年%-m月%-d日").to_string()),
+                    .custom(crate::view::quiet_variant(cx))
+                    .h(px(34.))
+                    .px(px(5.))
+                    .gap(px(6.))
+                    .tooltip("选择日期")
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.record_date.format("%Y年%-m月%-d日").to_string()),
+                    )
+                    .child(control_icon(
+                        Icon::new(IconName::ChevronDown).size(px(13.)),
+                        MUTED,
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.date_picker.update(cx, |picker, cx| {
+                            picker.open_records(
+                                this.record_date,
+                                this.focus_handle.clone(),
+                                window,
+                                cx,
+                            );
+                        });
+                    })),
             )
             .child(
                 button("next-day")
@@ -79,7 +101,32 @@ impl ForceView {
             })
     }
 
-    fn clear_record_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn find_records(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.storage_failed
+            || self.daily_prompt.visible
+            || self.smart_entry.visible
+            || self.countdown_editor.visible
+            || self.record_editor.visible
+            || self.moments.visible
+            || self.completion_editor.visible
+            || self.life_editor_active()
+            || self.agenda.popup_open
+            || self.date_picker.read(cx).is_open()
+            || self.time_picker.read(cx).is_open()
+        {
+            return;
+        }
+        self.close_creation_menu(window, cx);
+        if self.page != crate::model::Page::Records || self.compact {
+            self.navigate(crate::model::Page::Records, window, cx);
+        }
+        self.panel_scroll[1].set_offset(Point::default());
+        self.record_search
+            .update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn clear_record_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.record_search.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -103,6 +150,25 @@ impl ForceView {
                         || session.tag_name.to_lowercase().contains(&query))
             })
             .collect();
+        let entries: Vec<_> = self
+            .record_daily_entries
+            .iter()
+            .filter(|entry| query.is_empty() || entry.content.to_lowercase().contains(&query))
+            .collect();
+        let moments: Vec<_> = self
+            .record_moments
+            .iter()
+            .filter(|moment| query.is_empty() || moment.content.to_lowercase().contains(&query))
+            .collect();
+        let total = records.len() + entries.len() + moments.len();
+        let searching = !query.is_empty();
+        let summary = if searching && !self.record_batch_mode {
+            format!("找到 {total} 条记录")
+        } else if searching || self.record_class_filter.is_some() {
+            format!("匹配 {} 条计时记录", records.len())
+        } else {
+            format!("{} 条计时记录", records.len())
+        };
         // Every row clips the same day; resolve the timezone bounds once.
         let bounds = day_bounds(self.record_date);
         let deletable_ids: Vec<i64> = records
@@ -182,8 +248,7 @@ impl ForceView {
                             .flex().items_center().justify_between().gap(px(16.))
                             .child(div().flex_1().min_w_0().flex().items_center().flex_wrap().gap(px(12.))
                                 .child(div().min_w_0().text_size(px(14.)).text_color(rgb(MUTED))
-                                    .child(if query.is_empty() && self.record_class_filter.is_none() { format!("{} 条计时记录", self.history.len()) }
-                                        else { format!("匹配 {} 条计时记录", records.len()) }))
+                                    .child(summary))
                                 .when(!deletable_ids.is_empty() && !self.record_batch_mode, |row| {
                                     row.child(
                                         button("record-batch-toggle")
@@ -312,11 +377,19 @@ impl ForceView {
                                 }))
                         })))
                     .children(records.iter().map(|session| self.record_row(session, bounds, cx)))
-                    .when(records.is_empty(), |body| body.child(
+                    .when(records.is_empty() && (!searching || total == 0 || self.record_batch_mode), |body| body.child(
                         div().debug_selector(|| "record-empty-state".into()).py(px(32.))
                             .flex().items_center().gap(px(12.))
                             .text_size(px(14.)).text_color(rgb(MUTED))
-                            .child(if query.is_empty() && self.record_class_filter.is_none() { "当天没有计时记录" } else { "没有匹配的计时记录" })
+                            .child(if query.is_empty() && self.record_class_filter.is_none() { "当天没有计时记录" } else if searching && !self.record_batch_mode { "没有匹配的记录" } else { "没有匹配的计时记录" })
+                            .when(query.is_empty() && self.record_class_filter.is_none() && !self.record_batch_mode, |row| row.child(
+                                button("record-empty-backfill")
+                                    .debug_selector(|| "record-empty-backfill".into())
+                                    .custom(crate::view::quiet_variant(cx)).h(px(32.)).px(px(8.))
+                                    .icon(control_icon(IconName::Undo2, INK))
+                                    .child(control_label("补记时间", INK))
+                                    .on_click(cx.listener(|this, _, window, cx| this.begin_record_entry(window, cx))),
+                            ))
                             .when(self.record_class_filter.is_some(), |row| row.child(
                                 button("clear-empty-record-search")
                                     .debug_selector(|| "clear-empty-record-search".into())
@@ -346,17 +419,16 @@ impl ForceView {
                                 )
                             }),
                     ))
-                    .when(!self.record_daily_entries.is_empty(), |body| body.child(self.record_daily_section(&query, cx)))
-                    .when(!self.record_moments.is_empty(), |body| body.child(self.record_moment_section(&query, cx))),
+                    .when(!entries.is_empty(), |body| body.child(self.record_daily_section(entries, cx)))
+                    .when(!moments.is_empty(), |body| body.child(self.record_moment_section(moments, cx))),
             )
     }
 
-    fn record_daily_section(&self, query: &str, cx: &mut Context<Self>) -> Div {
-        let entries: Vec<_> = self
-            .record_daily_entries
-            .iter()
-            .filter(|entry| query.is_empty() || entry.content.to_lowercase().contains(query))
-            .collect();
+    fn record_daily_section(
+        &self,
+        entries: Vec<&force_core::DailyEntry>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
             .debug_selector(|| "record-daily-entries".into())
             .py(px(8.))
@@ -364,12 +436,6 @@ impl ForceView {
             .flex_col()
             .gap(px(4.))
             .child(section_heading("按日记录"))
-            .when(entries.is_empty(), |section| {
-                section.child(
-                    crate::view::empty_hint("没有匹配的按日记录")
-                        .debug_selector(|| "record-daily-empty-search".into()),
-                )
-            })
             .children(entries.into_iter().map(|entry| {
                 let id = entry.id;
                 let original = entry.clone();
@@ -409,13 +475,11 @@ impl ForceView {
             }))
     }
 
-    fn record_moment_section(&self, query: &str, cx: &mut Context<Self>) -> Div {
-        let moments: Vec<_> = self
-            .record_moments
-            .iter()
-            .filter(|moment| query.is_empty() || moment.content.to_lowercase().contains(query))
-            .collect();
-        let no_matches = !query.is_empty() && moments.is_empty();
+    fn record_moment_section(
+        &self,
+        moments: Vec<&force_core::Moment>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
             .debug_selector(|| "record-moments".into())
             .py(px(8.))
@@ -430,28 +494,14 @@ impl ForceView {
                     .min_h(px(32.))
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(12.))
+                    .gap(px(8.))
+                    .child(section_heading("随手记"))
                     .child(
                         div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child("时刻"),
-                            )
-                            .when(!moments.is_empty(), |heading| {
-                                heading.child(
-                                    div()
-                                        .debug_selector(|| "record-moment-count".into())
-                                        .text_size(px(13.))
-                                        .text_color(rgb(MUTED))
-                                        .child(format!("{} 条", moments.len())),
-                                )
-                            }),
+                            .debug_selector(|| "record-moment-count".into())
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("{} 条", moments.len())),
                     ),
             )
             .children(
@@ -459,12 +509,6 @@ impl ForceView {
                     .into_iter()
                     .map(|moment| self.moment_row(moment, cx)),
             )
-            .when(no_matches, |section| {
-                section.child(
-                    crate::view::empty_hint("没有匹配的时刻")
-                        .debug_selector(|| "record-moments-empty-search".into()),
-                )
-            })
     }
 
     fn record_row(&self, session: &Session, bounds: (i64, i64), cx: &mut Context<Self>) -> Div {

@@ -278,6 +278,15 @@ impl Store {
         })
     }
 
+    /// Includes history outside the dashboard's date ranges and zero-length rows.
+    pub fn has_usage_history(&self) -> Result<bool> {
+        Ok(self
+            .connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM usage_segments)", [], |row| {
+                row.get(0)
+            })?)
+    }
+
     /// Deletes every recorded segment while preserving tracking preferences.
     pub fn clear_usage_history(&mut self) -> Result<()> {
         self.connection.execute("DELETE FROM usage_segments", [])?;
@@ -859,11 +868,14 @@ mod tests {
         let mut store = open(&directory);
         store.set_usage_enabled(true).unwrap();
         store.set_usage_idle_seconds(120).unwrap();
+        assert!(!store.has_usage_history().unwrap());
         let first = add(&mut store, "com.alpha", "Alpha", "Alpha Home", 100, 200);
+        assert!(store.has_usage_history().unwrap());
         let second = add(&mut store, "com.beta", "Beta", "", 200, 300);
         assert_eq!(store.usage_segments().unwrap().len(), 2);
 
         store.clear_usage_history().unwrap();
+        assert!(!store.has_usage_history().unwrap());
         assert!(store.usage_segments().unwrap().is_empty());
         assert_eq!(
             store.usage_settings().unwrap(),
@@ -881,6 +893,7 @@ mod tests {
             .start_usage_segment("com.gamma", "Gamma", "Gamma Home", 1_000)
             .unwrap();
         assert!(third > second && third > first);
+        assert!(store.has_usage_history().unwrap());
         drop(store);
 
         let reopened = Store::open(path_in(&directory)).unwrap();

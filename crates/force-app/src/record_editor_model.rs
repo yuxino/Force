@@ -235,6 +235,10 @@ impl ForceView {
     }
 
     pub(crate) fn begin_record_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.countdown_editor.visible {
+            return;
+        }
+        self.dismiss_daily_prompt(window, cx);
         self.creation_menu_open = false;
         self.dismiss_smart_entry();
         if self.record_editor.active && self.record_editor.original.is_some() {

@@ -4,7 +4,7 @@ use gpui_component::{Icon, IconName};
 
 use crate::{
     model::ForceView,
-    view::{HOVER, INK, MUTED, SELECTED, SURFACE, surface_gradient},
+    view::{HOVER, INK, MUTED, SELECTED, SURFACE, key_hint, surface_gradient},
 };
 
 impl ForceView {
@@ -37,7 +37,7 @@ impl ForceView {
         cx.notify();
     }
 
-    pub(crate) fn creation_menu_layer(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn creation_menu_layer(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         div()
             .debug_selector(|| "creation-menu-layer".into())
             .absolute()
@@ -60,7 +60,7 @@ impl ForceView {
                     .debug_selector(|| "creation-menu".into())
                     .absolute()
                     .top(px(54.))
-                    .right(px(28.))
+                    .right(px(crate::view::toolbar_gutter(window)))
                     .w(px(252.))
                     .occlude()
                     .p(px(6.))
@@ -83,8 +83,8 @@ impl ForceView {
                             index: 0,
                             icon: IconName::CircleCheck,
                             title: "新任务",
-                            detail: "在“今天”里写下要做的事",
-                            shortcut: Some(new_task_shortcut()),
+                            detail: "保存待办或开始计时",
+                            shortcut: key_hint("⌘N", "Ctrl N"),
                         },
                         &self.creation_menu_focus[0],
                         |this, window, cx| this.new_task(window, cx),
@@ -96,8 +96,8 @@ impl ForceView {
                             index: 1,
                             icon: IconName::Calendar,
                             title: "安排日程",
-                            detail: "把一段时间留给一件事",
-                            shortcut: None,
+                            detail: "为一件事预留时间",
+                            shortcut: key_hint("⌘2", "Ctrl 2"),
                         },
                         &self.creation_menu_focus[1],
                         |this, window, cx| this.begin_today_plan(window, cx),
@@ -109,8 +109,8 @@ impl ForceView {
                             index: 2,
                             icon: IconName::Undo2,
                             title: "补记时间",
-                            detail: "补上已经完成的投入",
-                            shortcut: None,
+                            detail: "补上已用的时间",
+                            shortcut: key_hint("⌘3", "Ctrl 3"),
                         },
                         &self.creation_menu_focus[2],
                         |this, window, cx| this.begin_record_entry(window, cx),
@@ -122,8 +122,8 @@ impl ForceView {
                             index: 3,
                             icon: IconName::File,
                             title: "随手记",
-                            detail: "记下一个时刻",
-                            shortcut: None,
+                            detail: "记下当天或某个时刻",
+                            shortcut: key_hint("⌘4", "Ctrl 4"),
                         },
                         &self.creation_menu_focus[3],
                         |this, window, cx| this.begin_moment(None, window, cx),
@@ -135,8 +135,8 @@ impl ForceView {
                             index: 4,
                             icon: IconName::Bot,
                             title: "智能录入",
-                            detail: "说一句话，自动填入记录或安排",
-                            shortcut: None,
+                            detail: "用文字生成待确认的条目",
+                            shortcut: key_hint("⌘5", "Ctrl 5"),
                         },
                         &self.creation_menu_focus[4],
                         |this, window, cx| this.begin_smart_entry(window, cx),
@@ -146,21 +146,13 @@ impl ForceView {
     }
 }
 
-fn new_task_shortcut() -> String {
-    if cfg!(target_os = "macos") {
-        "⌘N".to_owned()
-    } else {
-        "Ctrl N".to_owned()
-    }
-}
-
 struct MenuItemSpec {
     id: &'static str,
     index: usize,
     icon: IconName,
     title: &'static str,
     detail: &'static str,
-    shortcut: Option<String>,
+    shortcut: &'static str,
 }
 
 fn menu_item(
@@ -196,7 +188,7 @@ fn menu_item(
         .cursor_pointer()
         .text_color(rgb(INK))
         .group_hover("creation-menu-item", |style| style.bg(rgb(HOVER)))
-        .focus(|style| style.bg(rgb(SURFACE)))
+        .focus(|style| style.bg(rgb(SELECTED)))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, _| {
@@ -205,7 +197,20 @@ fn menu_item(
         )
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             let key = event.keystroke.key.as_str();
-            if key == "escape" {
+            let count = this.creation_menu_focus.len();
+            let target = match key {
+                "down" => Some((index + 1) % count),
+                "up" => Some((index + count - 1) % count),
+                "home" => Some(0),
+                "end" => Some(count - 1),
+                _ => None,
+            };
+            if let Some(target) = target {
+                window.prevent_default();
+                cx.stop_propagation();
+                this.creation_menu_focus[target].focus(window);
+                cx.notify();
+            } else if key == "escape" {
                 window.prevent_default();
                 cx.stop_propagation();
                 this.close_creation_menu(window, cx);
@@ -250,19 +255,17 @@ fn menu_item(
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.))
                         .line_height(relative(1.25))
                         .text_color(rgb(MUTED))
                         .child(detail),
                 ),
         )
-        .when_some(shortcut, |item, key| {
-            item.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(12.))
-                    .text_color(rgb(0x8e8e93))
-                    .child(key),
-            )
-        })
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(12.))
+                .text_color(rgb(MUTED))
+                .child(shortcut),
+        )
 }

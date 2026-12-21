@@ -45,7 +45,7 @@ impl ForceView {
             .and_then(|day| day.pred_opt())
             .unwrap_or(month);
         let week_count = (month.weekday().num_days_from_monday() + last.day()).div_ceil(7);
-        let width = crate::view::shell_main_width(window).min(1200.) - 56.;
+        let width = crate::view::shell_content_width(window);
         let cell_width = width / 7.;
         let cell_height = (f32::from(window.bounds().size.height) - 188.) / week_count as f32;
         let available_rows = ((cell_height - 28.) / 21.).floor().max(1.) as usize;
@@ -85,7 +85,7 @@ impl ForceView {
                     .map(|(_, entry)| entry.count)
                     .sum();
                 let in_month = date.month() == month.month();
-                let foreground = if in_month { INK } else { MUTED };
+                let foreground = if in_month && weekday < 5 { INK } else { MUTED };
                 let mut content = div()
                     .debug_selector(move || format!("agenda-month-cell-content-{date}"))
                     .w(px((cell_width - 18.).max(0.)))
@@ -146,6 +146,7 @@ impl ForceView {
                                         .min_w_0()
                                         .text_right()
                                         .text_size(px(11.))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(MUTED))
                                         .child(compact_time(invested)),
                                 )
@@ -170,7 +171,11 @@ impl ForceView {
                                 item.tag_color.as_deref(),
                             )
                         };
-                        let text_width = (cell_width - 18. - 3. - 8. - 24.).max(0.);
+                        // A note already starts with its time and a dot. Reclaim the
+                        // status column so even narrow days show HH:MM and some text.
+                        let note = item.status == AgendaItemStatus::Moment;
+                        let status_space = if note { 0. } else { 28. };
+                        let text_width = (cell_width - 18. - 7. - status_space).max(0.);
                         let help = format!(
                             "{}\n{}{}",
                             item.title,
@@ -209,7 +214,7 @@ impl ForceView {
                                         }),
                                 )
                                 .child(
-                                    single_line(item.title.clone(), 13.)
+                                    single_line(item.title.clone(), if note { 12. } else { 13. })
                                         .debug_selector(move || {
                                             format!("agenda-month-title-{date}-{index}")
                                         })
@@ -222,27 +227,31 @@ impl ForceView {
                                             FontWeight::MEDIUM
                                         }),
                                 )
-                                .child(
-                                    single_line(item.status.label(), 11.)
-                                        .debug_selector(move || {
-                                            format!("agenda-month-status-{date}-{index}")
-                                        })
-                                        .w(px(24.))
-                                        .flex_shrink_0()
-                                        .text_right()
-                                        .text_color(rgb(
-                                            if item.status == AgendaItemStatus::Running {
-                                                INK
-                                            } else {
-                                                MUTED
-                                            },
-                                        ))
-                                        .font_weight(if item.status == AgendaItemStatus::Running {
-                                            FontWeight::MEDIUM
-                                        } else {
-                                            FontWeight::NORMAL
-                                        }),
-                                ),
+                                .when(!note, |row| {
+                                    row.child(
+                                        single_line(item.status.label(), 11.)
+                                            .debug_selector(move || {
+                                                format!("agenda-month-status-{date}-{index}")
+                                            })
+                                            .w(px(24.))
+                                            .flex_shrink_0()
+                                            .text_right()
+                                            .text_color(rgb(
+                                                if item.status == AgendaItemStatus::Running {
+                                                    INK
+                                                } else {
+                                                    MUTED
+                                                },
+                                            ))
+                                            .font_weight(
+                                                if item.status == AgendaItemStatus::Running {
+                                                    FontWeight::MEDIUM
+                                                } else {
+                                                    FontWeight::NORMAL
+                                                },
+                                            ),
+                                    )
+                                }),
                         );
                     }
                 }
@@ -304,7 +313,11 @@ impl ForceView {
                         date >= start && date <= end
                     });
                 let cell_bg = if month_selected {
-                    0xf1f1f1
+                    crate::view::SELECTED
+                } else if date == today {
+                    0xeff1f5
+                } else if in_month && weekday >= 5 {
+                    0xf9fafc
                 } else if in_month {
                     PAPER
                 } else {
@@ -380,9 +393,9 @@ impl ForceView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .max_w(px(1200.))
+            .max_w(px(crate::view::CONTENT_MAX_WIDTH))
             .mx_auto()
-            .px(px(28.))
+            .px(px(crate::view::shell_gutter(window)))
             .py(px(20.))
             .flex()
             .flex_col()
@@ -405,7 +418,12 @@ impl ForceView {
                                     .flex_1()
                                     .pl(px(9.))
                                     .text_size(px(12.))
-                                    .text_color(rgb(MUTED))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(if day == "周六" || day == "周日" {
+                                        MUTED
+                                    } else {
+                                        INK
+                                    }))
                                     .child(day)
                             }),
                         ))

@@ -29,7 +29,7 @@ pub(crate) fn panel(id: &'static str, window: &Window) -> Stateful<Div> {
         .p(px(PADDING))
         .rounded(px(18.))
         .border_1()
-        .border_color(rgba(0xffffffb8))
+        .border_color(rgb(LINE))
         .bg(surface_gradient(0xffffff, 0xf6f7fa, 180.))
         .shadow(vec![BoxShadow {
             color: rgba(0x00000030).into(),
@@ -98,9 +98,9 @@ pub(crate) fn heading(title: impl Into<SharedString>, close: Button) -> Div {
         .items_center()
         .gap(px(8.))
         .child(
-            single_line(title, 18.)
+            single_line(title, 19.)
                 .flex_1()
-                .font_weight(FontWeight::MEDIUM),
+                .font_weight(FontWeight::SEMIBOLD),
         )
         .child(close)
 }
@@ -125,6 +125,7 @@ pub(crate) fn validation(id: &'static str, error: Option<&str>) -> Div {
         .flex_shrink_0()
         .text_size(px(13.))
         .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(DESTRUCTIVE))
         .whitespace_normal()
         .when_some(error, |slot, error| slot.child(error.to_owned()))

@@ -147,6 +147,8 @@ pub(crate) struct ForceView {
     pub(crate) task_scroll: gpui::ScrollHandle,
     pub(crate) tag_scroll: gpui::ScrollHandle,
     pub(crate) tag_form_anchor: gpui::ScrollAnchor,
+    pub(crate) settings_tags_anchor: gpui::ScrollAnchor,
+    pub(crate) shortcuts_anchor: gpui::ScrollAnchor,
     data_version: i64,
     window_position: (f32, f32),
     strip_position_initialized: bool,
@@ -156,13 +158,18 @@ pub(crate) struct ForceView {
 
 impl ForceView {
     pub(crate) fn new(data_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let task_input = cx.new(|cx| InputState::new(window, cx).placeholder("补充说明（可选）"));
+        let task_input = cx.new(|cx| InputState::new(window, cx).placeholder("留空时使用活动名称"));
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("新活动名称"));
         let tag_color_input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let goal_input = cx.new(|cx| InputState::new(window, cx).placeholder("每日目标（分钟）"));
         let timer_input = cx.new(|cx| InputState::new(window, cx).default_value("25"));
         let duration_input = cx.new(|cx| InputState::new(window, cx));
-        let record_search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索记录"));
+        let record_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::view::key_hint(
+                "搜索当天记录  ⌘F",
+                "搜索当天记录  Ctrl F",
+            ))
+        });
         let tag_picker = cx.new(TagPicker::new);
         let tag_picker_subscription =
             cx.subscribe(&tag_picker, |this, _, event: &TagPicked, cx| {
@@ -290,12 +297,7 @@ impl ForceView {
             let position = this
                 .strip_position_initialized
                 .then_some(this.window_position);
-            if this.usage_tracker.is_enabled() {
-                this.usage_tracker.set_enabled(false);
-            }
-            if let Some(store) = this.store.as_mut() {
-                let _ = this.usage_recorder.finish(store);
-            }
+            let _ = this.stop_usage_tracking();
 
             cx.background_executor().spawn(async move {
                 if let Some(position) = position {
@@ -316,6 +318,14 @@ impl ForceView {
         let daily_prompt = crate::daily_prompt::DailyPromptState::new(cx, &data_dir);
         let time_picker = cx.new(crate::time_picker::TimePicker::new);
         let date_picker = cx.new(crate::date_picker::DatePicker::new);
+        let record_date_subscription = cx.subscribe(
+            &date_picker,
+            |this, _, event: &crate::date_picker::RecordDateSelected, cx| {
+                if this.page == Page::Records && !this.storage_failed {
+                    this.select_record_date(event.0, cx);
+                }
+            },
+        );
         let date_picker_subscription = cx.observe(&date_picker, |_, _, cx| cx.notify());
         let panel_scroll: [gpui::ScrollHandle; 7] = std::array::from_fn(|_| Default::default());
         let tag_form_anchor = gpui::ScrollAnchor::for_handle(panel_scroll[2].clone());
@@ -399,6 +409,8 @@ impl ForceView {
             countdown: false,
             sound_enabled: true,
             focus_handle: cx.focus_handle(),
+            settings_tags_anchor: gpui::ScrollAnchor::for_handle(panel_scroll[2].clone()),
+            shortcuts_anchor: gpui::ScrollAnchor::for_handle(panel_scroll[2].clone()),
             panel_scroll,
             task_scroll: gpui::ScrollHandle::default(),
             tag_scroll: gpui::ScrollHandle::default(),
@@ -416,6 +428,7 @@ impl ForceView {
                 duration_subscription,
                 search_subscription,
                 tag_picker_subscription,
+                record_date_subscription,
                 date_picker_subscription,
                 quit_subscription,
             ],
@@ -783,11 +796,7 @@ impl ForceView {
                 if matches!(self.page, Page::Agenda | Page::Analysis | Page::Habits) {
                     self.refresh_life(cx);
                 }
-                if let Some(store) = self.store.as_ref()
-                    && self.usage.refresh(store, self.now).is_err()
-                {
-                    self.usage.error = Some("读取使用记录失败。".to_owned());
-                }
+                self.refresh_usage();
                 cx.notify();
             }
             Err(_) => {
@@ -1446,7 +1455,11 @@ impl ForceView {
     }
 
     pub(crate) fn show_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reopening = self.compact;
         self.compact = false;
+        if reopening && self.page == Page::Usage && !self.storage_failed {
+            self.refresh_usage();
+        }
         // A model created in TestAppContext has no attached native windows.
         if self.manager_window.is_some() {
             if crate::platform::show_manager(window, cx).is_err() {
@@ -1468,7 +1481,10 @@ impl ForceView {
                 });
             }
         }
-        if self.date_picker.read(cx).is_open() {
+        if self.daily_prompt.visible {
+            self.remember_visible_prompt();
+            self.daily_prompt.focus_handle.focus(window);
+        } else if self.date_picker.read(cx).is_open() {
             self.date_picker.focus_handle(cx).focus(window);
         } else if self.time_picker.read(cx).is_open() {
             self.time_picker.focus_handle(cx).focus(window);
@@ -1629,6 +1645,11 @@ impl ForceView {
     }
 
     pub(crate) fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.countdown_editor.visible {
+            return;
+        }
+        self.dismiss_daily_prompt(window, cx);
+        self.suspend_life_editor(window, cx);
         self.creation_menu_open = false;
         self.dismiss_smart_entry();
         self.suspend_moment(window, cx);
@@ -2282,6 +2303,38 @@ impl ForceView {
         self.show_manager(window, cx);
     }
 
+    /// A shortcut belongs to the frontmost form, never the task underneath.
+    pub(crate) fn submit_visible_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compact
+            || self.storage_failed
+            || self.daily_prompt.visible
+            || self.creation_menu_open
+            || self.smart_entry.visible
+            || self.date_picker.read(cx).is_open()
+            || self.time_picker.read(cx).is_open()
+        {
+            return;
+        }
+        if self.countdown_editor.visible {
+            self.save_countdown(window, cx);
+        } else if self.moments.visible {
+            self.save_moment(window, cx);
+        } else if self.completion_editor.visible {
+            self.save_completion_editor(window, cx);
+        } else if self.record_editor.visible {
+            self.save_record_editor(window, cx);
+        } else if self.agenda.editor_visible {
+            self.save_plan(window, cx);
+        } else if self.life_editor_active() {
+            self.save_life_item(window, cx);
+        } else if self.page == Page::Focus
+            && self.is_new_task_form()
+            && !self.tag_picker.read(cx).is_open()
+        {
+            self.start(window, cx);
+        }
+    }
+
     pub(crate) fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.compact {
             return;
@@ -2341,6 +2394,18 @@ impl ForceView {
             self.cancel_class_color_edit(window, cx);
         } else if self.page == Page::Settings && self.tag_form_open {
             self.cancel_tag_edit(window, cx);
+        } else if self.page == Page::Records
+            && self.record_search.focus_handle(cx).is_focused(window)
+        {
+            if self.record_search.read(cx).value().is_empty() {
+                window.focus(&self.focus_handle);
+            } else {
+                self.clear_record_search(window, cx);
+            }
+        } else if self.page == Page::Records && self.record_batch_mode {
+            self.record_batch_mode = false;
+            self.record_selected_ids.clear();
+            cx.notify();
         } else if self.page == Page::Records && self.record_details.is_some() {
             self.record_details = None;
             cx.notify();
@@ -2606,6 +2671,7 @@ impl ForceView {
                 _ => {}
             }
         }
+        let previous_access = self.usage.window_titles;
         let usage_write_error = self.sync_usage();
         let completed = self.active.iter().any(|session| {
             session
@@ -2616,12 +2682,10 @@ impl ForceView {
             self.refresh(cx);
             return;
         }
-        if self.page == Page::Usage
-            && !self.storage_failed
-            && let Some(store) = self.store.as_ref()
-            && self.usage.refresh(store, self.now).is_err()
-        {
-            self.usage.error = Some("读取使用记录失败。".to_owned());
+        let usage_visible = self.page == Page::Usage && !self.compact;
+        let live_usage = usage_visible && self.usage.enabled && !self.storage_failed;
+        if live_usage {
+            self.refresh_usage();
         }
         if let Some(error) = usage_write_error {
             self.usage.error = Some(error.to_owned());
@@ -2667,60 +2731,114 @@ impl ForceView {
             || paused_details
             || toast_expired
             || previous_now / 60 != self.now / 60
-            || self.page == Page::Usage
+            || live_usage
+            || previous_access != self.usage.window_titles
         {
             cx.notify();
         }
     }
 
-    /// Keep the sampling thread aligned with the persisted tracking setting
-    /// and turn queued foreground samples into local intervals. Pausing or
-    /// losing support closes the open segment at its last confirmed sample.
-    #[cfg(test)]
-    fn sync_usage(&mut self) -> Option<&'static str> {
-        // Headless tests drive synthetic state directly. They must never read
-        // the host's foreground app or start a real sampler thread just
-        // because a temporary store says tracking is enabled.
-        None
+    // Sampling needs the settings on every page. Rankings, icons and timelines
+    // are only consumed by the visible dashboard.
+    fn refresh_usage(&mut self) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let result = if self.page == Page::Usage && !self.compact {
+            self.usage.refresh(store, self.now)
+        } else {
+            self.usage.refresh_settings(store)
+        };
+        if result.is_err() {
+            self.usage.error = Some("读取使用记录失败。".to_owned());
+        }
     }
 
-    /// Platform sampling is disabled in unit and UI test binaries so tests
-    /// stay deterministic and never inspect the developer's open apps.
-    #[cfg(not(test))]
-    fn sync_usage(&mut self) -> Option<&'static str> {
-        let access = crate::usage_tracker::window_title_access();
-        self.usage.window_titles =
-            matches!(access, crate::usage_tracker::WindowTitleAccess::Granted);
-        self.usage.supported =
-            !matches!(access, crate::usage_tracker::WindowTitleAccess::Unsupported);
-        let wanted = self.usage.enabled
-            && self.usage.supported
-            && !self.storage_failed
-            && self.store.is_some();
-        if self.usage_tracker.is_enabled() != wanted {
-            self.usage_tracker.set_enabled(wanted);
+    pub(crate) fn clear_usage_data(&mut self) -> force_core::Result<()> {
+        self.store
+            .as_mut()
+            .ok_or(force_core::Error::NotFound)?
+            .clear_usage_history()?;
+        // Join the producer before discarding its queue, including any sample
+        // already in flight. A pending sample must never bridge the deletion.
+        self.usage_tracker.set_enabled(false);
+        self.usage_tracker.drain();
+        self.usage_recorder = crate::usage_recorder::UsageRecorder::new();
+        self.usage.reset_history();
+        self.usage.error = self.sync_usage().map(str::to_owned);
+        Ok(())
+    }
+
+    pub(crate) fn apply_usage_tracking(&mut self) {
+        if self.usage.enabled {
+            self.usage.error = self.sync_usage().map(str::to_owned);
+        } else {
+            // A fast pause/resume between ticks must still close the interval.
+            let error = self.stop_usage_tracking();
+            self.refresh_usage();
+            if let Some(message) = error {
+                self.usage.error = Some(message.to_owned());
+            }
         }
-        let samples = self.usage_tracker.drain();
-        if self.storage_failed {
-            return None;
-        }
-        let store = self.store.as_mut()?;
+    }
+
+    fn drain_usage_samples(&mut self) -> force_core::Result<()> {
+        let Some(store) = self.store.as_mut() else {
+            return Ok(());
+        };
         let settings = force_core::UsageSettings {
             enabled: self.usage.enabled,
             idle_seconds: self.usage.idle_seconds,
         };
-        let mut error = None;
-        if self
-            .usage_recorder
-            .ingest(store, &settings, samples)
-            .is_err()
-        {
-            error = Some("无法保存使用记录。");
+        self.usage_recorder
+            .ingest(store, &settings, self.usage_tracker.drain())
+    }
+
+    fn stop_usage_tracking(&mut self) -> Option<&'static str> {
+        self.usage_tracker.set_enabled(false);
+        let result = self.drain_usage_samples();
+        if let Some(store) = self.store.as_mut() {
+            let finished = self.usage_recorder.finish(store);
+            if result.and(finished).is_err() {
+                return Some("无法保存使用记录。");
+            }
         }
-        if !wanted && self.usage_recorder.finish(store).is_err() {
-            error = Some("无法保存使用记录。");
+        None
+    }
+
+    #[cfg(test)]
+    fn sync_usage(&mut self) -> Option<&'static str> {
+        // Tests never inspect the host or start a real sampler.
+        None
+    }
+
+    #[cfg(not(test))]
+    fn sync_usage(&mut self) -> Option<&'static str> {
+        if self.page == Page::Usage && !self.compact {
+            let access = crate::usage_tracker::window_title_access();
+            self.usage.window_titles =
+                matches!(access, crate::usage_tracker::WindowTitleAccess::Granted);
+            self.usage.supported =
+                !matches!(access, crate::usage_tracker::WindowTitleAccess::Unsupported);
         }
-        error
+        let wanted = self.usage.enabled
+            && self.usage.supported
+            && !self.storage_failed
+            && self.store.is_some();
+        if !wanted {
+            return if self.usage_tracker.is_enabled() {
+                self.stop_usage_tracking()
+            } else {
+                None
+            };
+        }
+        self.usage_tracker.set_enabled(true);
+        if !self.usage_tracker.is_enabled() {
+            return Some("无法启动使用追踪。");
+        }
+        self.drain_usage_samples()
+            .err()
+            .map(|_| "无法保存使用记录。")
     }
 }
 
@@ -3192,6 +3310,48 @@ fn write_export(path: &Path, content: &[u8], database: &Path) -> std::io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn usage_clear_discards_pending_and_queued_samples_but_pause_flushes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut manager =
+            crate::headless_ui_tests::ManagerHarness::new_on_page(cx, 1040., 780., Page::Usage);
+        let sample = |captured_at| crate::usage_tracker::UsageSample {
+            app_id: "dev.synthetic.delta".into(),
+            app_name: "Delta".into(),
+            window_title: "Synthetic window".into(),
+            idle_seconds: 0,
+            captured_at,
+        };
+        manager.view.update(&mut manager.cx, |view, cx| {
+            view.usage.supported = true;
+            view.toggle_usage_tracking(cx);
+            view.usage_tracker.queue_sample(sample(100));
+            view.drain_usage_samples().unwrap();
+            view.usage_tracker.queue_sample(sample(101));
+            view.clear_usage_data().unwrap();
+            assert!(view.usage_tracker.drain().is_empty());
+            assert!(view.usage.enabled);
+            for at in [102, 103] {
+                view.usage_tracker.queue_sample(sample(at));
+            }
+            view.toggle_usage_tracking(cx);
+            assert!(!view.usage.enabled);
+            let rows = view.store.as_ref().unwrap().usage_segments().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].started_at, rows[0].ended_at), (102, 103));
+            view.toggle_usage_tracking(cx);
+            for at in [104, 105] {
+                view.usage_tracker.queue_sample(sample(at));
+            }
+            assert!(view.stop_usage_tracking().is_none());
+            let rows = view.store.as_ref().unwrap().usage_segments().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!((rows[1].started_at, rows[1].ended_at), (104, 105));
+        });
+    }
 
     #[test]
     fn day_statistics_keep_today_and_historical_records_separate() {

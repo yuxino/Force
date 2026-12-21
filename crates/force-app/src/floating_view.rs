@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use chrono::{Local, TimeZone};
 use force_core::{Session, TagKind};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -11,13 +12,13 @@ use crate::{
     label::single_line,
     model::FloatingStrip,
     platform,
-    view::{INK, action_icon, button, clock, control_icon, timer_font},
+    view::{INK, action_icon, button, clock, control_icon, surface_gradient, timer_font},
 };
 
 pub(crate) const EXPANDED_WIDTH: f32 = platform::STRIP_EXPANDED_WIDTH;
 pub(crate) const EXPANDED_HEIGHT: f32 = platform::STRIP_EXPANDED_HEIGHT;
 const CAT_CLICK_DURATION: Duration = Duration::from_millis(480);
-const DISCLOSURE_DURATION: Duration = Duration::from_millis(160);
+const DISCLOSURE_DURATION: Duration = Duration::from_millis(140);
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct TimerFace {
@@ -160,10 +161,16 @@ impl FloatingStrip {
                 || {
                     if model.storage_failed {
                         "打开 Force 重试".to_owned()
-                    } else if completed || current.is_some() {
-                        // Time and timer state already have a stable place below
-                        // the cat. Use the drawer for the work being timed.
-                        activity_detail.to_owned()
+                    } else if let Some(session) = current.or(model.completed.as_ref()) {
+                        if !activity_detail.is_empty() {
+                            activity_detail.to_owned()
+                        } else {
+                            Local
+                                .timestamp_opt(session.started_at, 0)
+                                .single()
+                                .map(|at| at.format("%m/%d %H:%M 开始").to_string())
+                                .unwrap_or_default()
+                        }
                     } else if has_task_draft && model.task_tag_error().is_some() {
                         "选择活动".to_owned()
                     } else if model.task_title_error(cx).is_some() {
@@ -463,9 +470,9 @@ impl FloatingStrip {
                     .w(px(76.))
                     .h(px(31.))
                     .rounded(px(8.))
-                    .bg(rgb(0xf7f7f7))
+                    .bg(surface_gradient(0xffffff, 0xeff1f5, 180.))
                     .border_1()
-                    .border_color(rgb(0xd5d5d5))
+                    .border_color(rgb(0xc9cdd5))
                     .child(
                         div()
                             .debug_selector(|| "strip-time".into())
@@ -480,7 +487,7 @@ impl FloatingStrip {
                             .font(timer_font(cx))
                             .text_size(px(readout_size))
                             .line_height(px(17.))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(INK))
                             .child(
                                 div()
@@ -504,7 +511,17 @@ impl FloatingStrip {
                                 .gap(px(4.))
                                 .text_size(px(11.))
                                 .line_height(px(12.))
-                                .text_color(rgb(0x575757))
+                                .text_color(rgb(0x484b53))
+                                .when(face.running && !face.failed, |detail| {
+                                    detail.child(
+                                        div()
+                                            .debug_selector(|| "strip-running-mark".into())
+                                            .size(px(5.))
+                                            .rounded_full()
+                                            .flex_none()
+                                            .bg(rgb(INK)),
+                                    )
+                                })
                                 .when(face.show_paused_mark(), |detail| {
                                     detail.child(
                                         div()
@@ -514,8 +531,8 @@ impl FloatingStrip {
                                             .flex_none()
                                             .flex()
                                             .justify_between()
-                                            .child(div().w(px(1.5)).h_full().bg(rgb(0x575757)))
-                                            .child(div().w(px(1.5)).h_full().bg(rgb(0x575757))),
+                                            .child(div().w(px(1.5)).h_full().bg(rgb(0x484b53)))
+                                            .child(div().w(px(1.5)).h_full().bg(rgb(0x484b53))),
                                     )
                                 })
                                 .child(
@@ -608,7 +625,7 @@ impl FloatingStrip {
                                     .text_color(rgb(0xf5f5f5)),
                             )
                             .child(
-                                control_icon(Icon::new(IconName::ChevronRight), 0xaaaaaa)
+                                control_icon(Icon::new(IconName::ChevronRight), 0xc4c7cf)
                                     .size(px(12.))
                                     .flex_none(),
                             ),
@@ -618,7 +635,7 @@ impl FloatingStrip {
                             .debug_selector(|| "strip-status".into())
                             .w(px(128.))
                             .flex_shrink_0()
-                            .text_color(rgb(if face.failed { 0xe8b3b3 } else { 0xaaaaaa })),
+                            .text_color(rgb(if face.failed { 0xe8b3b3 } else { 0xc4c7cf })),
                     )
                     .child(
                         div()
@@ -635,10 +652,13 @@ impl FloatingStrip {
                                     .w(px(label_width + 21.))
                                     .h(px(24.))
                                     .px_0()
-                                    .rounded(px(4.))
+                                    .rounded(px(6.))
                                     .justify_start()
                                     .custom(
-                                        cat_secondary_variant(cx).foreground(rgb(0xf5f5f5).into()),
+                                        cat_secondary_variant(cx)
+                                            .hover(rgb(0x50545e).into())
+                                            .active(rgb(0x34363e).into())
+                                            .foreground(rgb(0xffffff).into()),
                                     )
                                     .child(
                                         div()
@@ -699,7 +719,7 @@ impl FloatingStrip {
                                                     .debug_selector(|| "strip-details-label".into())
                                                     .w(px(22.))
                                                     .flex_none()
-                                                    .text_color(rgb(0xaaaaaa)),
+                                                    .text_color(rgb(0xc4c7cf)),
                                             )
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 if this.drawer_controls_ready() {
@@ -714,6 +734,7 @@ impl FloatingStrip {
                             .children(face.session.filter(|_| !face.failed).map(|id| {
                                 button("bar-finish")
                                     .debug_selector(|| "strip-finish".into())
+                                    .tooltip("保存本段，保留任务")
                                     .w(px(56.))
                                     .h(px(24.))
                                     .px_0()
@@ -725,7 +746,7 @@ impl FloatingStrip {
                                             .debug_selector(|| "strip-finish-label".into())
                                             .w(px(44.))
                                             .flex_none()
-                                            .text_color(rgb(0xaaaaaa)),
+                                            .text_color(rgb(0xc4c7cf)),
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if this.drawer_controls_ready() {
@@ -777,8 +798,8 @@ impl Render for FloatingStrip {
                                     .h(px(88.))
                                     .rounded(px(14.))
                                     .border_1()
-                                    .border_color(rgb(0x303030))
-                                    .bg(rgb(INK)),
+                                    .border_color(rgb(0x42454d))
+                                    .bg(surface_gradient(0x292b32, 0x17181c, 180.)),
                             );
                         let drawer = self.drawer(&face, cx);
                         if self.disclosure_task.is_some() {
@@ -1041,7 +1062,7 @@ mod tests {
                 .store
                 .as_mut()
                 .unwrap()
-                .start("Live timer", 1, view.now - 120)
+                .start("工作", 1, view.now - 120)
                 .unwrap();
             view.preparing = false;
             view.selected_session = Some(session.id);
@@ -1050,6 +1071,9 @@ mod tests {
         });
         manager.cx.run_until_parked();
         assert_eq!(notifications.get(), 1);
+        assert!(cat.read_with(&manager.cx, |cat, cx| {
+            cat.timer_face(cx).status.ends_with(" 开始")
+        }));
         let seconds = cat.read_with(&manager.cx, |cat, cx| cat.timer_face(cx).seconds);
         manager.view.update(&mut manager.cx, |view, cx| {
             view.now += 1;
@@ -1327,6 +1351,11 @@ mod tests {
                 assert!(text.bottom() <= detail.top());
                 assert!(detail.left() >= plate.left() && detail.right() <= plate.right());
                 assert!(detail.bottom() <= plate.bottom());
+                if state == 1 {
+                    let mark = visual.debug_bounds("strip-running-mark").unwrap();
+                    assert!(mark.left() >= plate.left() && mark.right() < detail.left());
+                    assert!(mark.bottom() <= plate.bottom());
+                }
                 if (2..=3).contains(&state) {
                     let pause = visual.debug_bounds("strip-paused-mark").unwrap();
                     assert!(pause.right() < detail.left());

@@ -1,7 +1,7 @@
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use force_core::Countdown;
 use gpui::{prelude::*, *};
-use gpui_component::{Icon, IconName, button::ButtonVariants};
+use gpui_component::{Icon, IconName, button::ButtonVariants, tooltip::Tooltip};
 
 use crate::{
     countdown::{
@@ -32,7 +32,17 @@ impl ForceView {
         let summary = if self.countdown_items.is_empty() {
             None
         } else {
-            Some(format!("{} 个倒数日", self.countdown_items.len()))
+            let upcoming = self
+                .countdown_items
+                .iter()
+                .filter(|item| (0..=7).contains(&(item.target_date - today).num_days()))
+                .count();
+            let total = self.countdown_items.len();
+            Some(if upcoming > 0 {
+                format!("{total} 个倒数日 · 一周内有 {upcoming} 个")
+            } else {
+                format!("{total} 个倒数日")
+            })
         };
         let header = div()
             .debug_selector(|| "countdown-header".into())
@@ -60,61 +70,57 @@ impl ForceView {
                     ),
             );
 
-        let body = if self.countdown_items.is_empty() {
-            div()
-                .debug_selector(|| "countdown-empty".into())
-                .w_full()
-                .min_h(px(220.))
-                .rounded(px(18.))
-                .border_1()
-                .border_color(rgb(LINE))
-                .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .size(px(48.))
-                        .rounded(px(14.))
-                        .bg(surface_gradient(0xe9edf3, 0xdce2ec, 180.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(control_icon(Icon::new(IconName::Bell).size(px(22.)), INK)),
-                )
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(INK))
-                        .child("还没有倒数日"),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(MUTED))
-                        .child("把考试、旅行或截止日记下来。"),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .debug_selector(|| "countdown-grid".into())
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .gap(px(CARD_GAP))
-                .children(
-                    self.countdown_items
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| {
-                            self.countdown_card(index, item, today, card_width, cx)
-                        }),
-                )
-                .into_any_element()
-        };
+        let body =
+            if self.countdown_items.is_empty() {
+                div()
+                    .debug_selector(|| "countdown-empty".into())
+                    .w_full()
+                    .min_h(px(220.))
+                    .rounded(px(18.))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .size(px(48.))
+                            .rounded(px(14.))
+                            .bg(surface_gradient(0xe9edf3, 0xdce2ec, 180.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(control_icon(Icon::new(IconName::Bell).size(px(22.)), INK)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(INK))
+                            .child("还没有倒数日"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .child("把考试、旅行或截止日记下来。"),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .debug_selector(|| "countdown-grid".into())
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(CARD_GAP))
+                    .children(self.countdowns_by_priority(today).enumerate().map(
+                        |(index, item)| self.countdown_card(index, item, today, card_width, cx),
+                    ))
+                    .into_any_element()
+            };
         div()
             .debug_selector(|| "countdown-panel".into())
             .w_full()
@@ -166,7 +172,7 @@ impl ForceView {
         let total_days = (item.target_date - created_date).num_days().max(1);
         let elapsed_days = (today - created_date).num_days().clamp(0, total_days);
         let progress = (elapsed_days as f32 / total_days as f32).clamp(0., 1.);
-        let bar_width = ((width - 28.) * progress).max(if progress > 0. { 2. } else { 0. });
+
         let border = if urgent {
             rgba((DESTRUCTIVE << 8) | 0x40)
         } else if soon {
@@ -174,13 +180,7 @@ impl ForceView {
         } else {
             rgba(0x00000014)
         };
-        let background = if urgent {
-            surface_gradient(0xfffcfb, 0xfff1ee, 180.)
-        } else if soon {
-            surface_gradient(0xfffdf8, 0xfff6e8, 180.)
-        } else {
-            surface_gradient(0xffffff, 0xf7f8fb, 180.)
-        };
+        let background = surface_gradient(0xffffff, 0xf7f8fb, 180.);
         let icon_background = if urgent {
             surface_gradient(0xfce8e2, 0xf7d6ce, 180.)
         } else if soon {
@@ -209,7 +209,8 @@ impl ForceView {
             .custom(quiet_variant(cx))
             .h(px(26.))
             .px(px(4.))
-            .child(control_label("删除", MUTED))
+            .tooltip("删除倒数日，需确认")
+            .child(control_label("删除", DESTRUCTIVE))
             .on_click(cx.listener({
                 let id = item.id;
                 move |this, _, window, cx| this.delete_countdown(id, window, cx)
@@ -222,7 +223,15 @@ impl ForceView {
             .gap(px(6.))
             .child(single_line(date_label, 12.).text_color(rgb(MUTED)))
             .when(!item.note.trim().is_empty(), |column| {
-                column.child(single_line(item.note.clone(), 12.).text_color(rgb(MUTED)))
+                column.child(
+                    single_line(item.note.clone(), 12.)
+                        .id(("countdown-note", item.id as u64))
+                        .tooltip({
+                            let note = item.note.clone();
+                            move |window, cx| Tooltip::new(note.clone()).build(window, cx)
+                        })
+                        .text_color(rgb(MUTED)),
+                )
             })
             .child(
                 div()
@@ -234,7 +243,7 @@ impl ForceView {
                     .child(
                         div()
                             .h_full()
-                            .w(px(bar_width))
+                            .w(relative(progress))
                             .rounded(px(2.))
                             .bg(rgb(accent)),
                     ),
@@ -274,6 +283,11 @@ impl ForceView {
                     .child(
                         div().flex_1().min_w_0().child(
                             single_line(item.title.clone(), 16.)
+                                .id(("countdown-name", item.id as u64))
+                                .tooltip({
+                                    let title = item.title.clone();
+                                    move |window, cx| Tooltip::new(title.clone()).build(window, cx)
+                                })
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(INK)),
                         ),
@@ -310,7 +324,15 @@ impl ForceView {
                             })
                             .child(
                                 div()
-                                    .text_size(px(if days == 0 { 36. } else { 50. }))
+                                    .text_size(px(if days == 0 {
+                                        36.
+                                    } else if count >= 10000 {
+                                        26.
+                                    } else if count >= 1000 {
+                                        36.
+                                    } else {
+                                        50.
+                                    }))
                                     .line_height(px(if days == 0 { 42. } else { 56. }))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(accent))
@@ -413,7 +435,7 @@ impl ForceView {
                         .text_size(px(12.))
                         .line_height(px(18.))
                         .text_color(rgb(MUTED))
-                        .child("倒数日只记录日期，不占用专注时长。每天打开 Force 时会提醒你。"),
+                        .child("每天打开 Force 时提醒，不计入专注时长。"),
                 );
         let footer = editor_dialog::footer("countdown-editor-actions")
             .child(
@@ -429,6 +451,7 @@ impl ForceView {
             .child(
                 primary_button("save-countdown")
                     .debug_selector(|| "save-countdown".into())
+                    .tooltip(crate::view::shortcut("保存", "Enter", "Enter"))
                     .h(px(36.))
                     .child(control_label("保存", PAPER))
                     .on_click(cx.listener(|this, _, window, cx| this.save_countdown(window, cx))),

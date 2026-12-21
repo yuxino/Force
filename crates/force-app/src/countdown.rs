@@ -1,7 +1,7 @@
 //! Countdown dates and their editor state.
 
 use chrono::{Datelike, Local, NaiveDate};
-use force_core::Error;
+use force_core::{Countdown, Error};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, PromptButton, PromptLevel,
     ScrollHandle, Window,
@@ -87,6 +87,19 @@ impl CountdownState {
 }
 
 impl ForceView {
+    /// The store orders dates ascending. Surface upcoming dates first, then
+    /// past events starting with the most recent, without reordering storage.
+    pub(crate) fn countdowns_by_priority(
+        &self,
+        today: NaiveDate,
+    ) -> impl Iterator<Item = &Countdown> {
+        let split = self
+            .countdown_items
+            .partition_point(|item| item.target_date < today);
+        let (past, upcoming) = self.countdown_items.split_at(split);
+        upcoming.iter().chain(past.iter().rev())
+    }
+
     pub(crate) fn begin_countdown_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_countdown_editor(None, window, cx);
     }

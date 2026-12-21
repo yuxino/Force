@@ -909,6 +909,10 @@ impl ForceView {
     /// The month toolbar is a general entry point, independent of the day
     /// last inspected. Explicit day/timeline actions still call begin_plan.
     pub(crate) fn begin_today_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.countdown_editor.visible {
+            return;
+        }
+        self.dismiss_daily_prompt(window, cx);
         self.creation_menu_open = false;
         self.dismiss_smart_entry();
         let today = Local::now().date_naive();

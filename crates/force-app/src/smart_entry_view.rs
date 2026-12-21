@@ -20,10 +20,20 @@ impl ForceView {
         let has_drafts = !state.drafts.is_empty();
         let selected_count = state.drafts.iter().filter(|draft| draft.selected).count();
         let can_save = selected_count > 0 && !loading;
-        let config = &state.config;
-        let config_ready = !config.endpoint.trim().is_empty()
-            && !config.model.trim().is_empty()
-            && !config.api_key.trim().is_empty();
+        let config_ready = state.config.is_ready();
+        let settings_link = outlined_button("smart-open-settings")
+            .debug_selector(|| "smart-open-settings".into())
+            .h(px(30.))
+            .px(px(10.))
+            .child(control_label("去设置", INK))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.navigate(crate::model::Page::Settings, window, cx);
+                // AI configuration is the final section in both layouts.
+                this.panel_scroll[2].scroll_to_bottom();
+                this.smart_entry
+                    .endpoint_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }));
 
         let close = button("close-smart-entry")
             .debug_selector(|| "close-smart-entry".into())
@@ -71,7 +81,7 @@ impl ForceView {
                     .line_height(px(18.))
                     .text_color(rgb(MUTED))
                     .whitespace_normal()
-                    .child("点“解析”时，仅把你输入的文字、当前时间和活动名称发送给你配置的 AI 服务；不会上传历史记录。"),
+                    .child("点击「解析」才会向你的 AI 服务发送输入、当前时间和活动名称，不发送历史记录。"),
             )
             .when(!config_ready, |body| {
                 body.child(
@@ -84,7 +94,11 @@ impl ForceView {
                         .line_height(px(18.))
                         .text_color(rgb(MUTED))
                         .whitespace_normal()
-                        .child("先在设置中保存 AI 接口/模型/Key。"),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child("请先设置接口、模型和 API Key。")
+                        .when(state.prompt.read(cx).value().is_empty(), |row| row.child(settings_link)),
                 )
             })
             .child(

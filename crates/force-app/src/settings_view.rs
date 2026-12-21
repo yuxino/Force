@@ -16,6 +16,51 @@ use crate::{
 };
 
 impl ForceView {
+    pub(crate) fn settings_links(&self, cx: &mut Context<Self>) -> Div {
+        enum Destination {
+            Top,
+            Section(ScrollAnchor),
+            Bottom,
+        }
+        div().flex().items_center().gap(px(4.)).children(
+            [
+                ("jump-timing", "计时", Destination::Top),
+                (
+                    "jump-tags",
+                    "活动",
+                    Destination::Section(self.settings_tags_anchor.clone()),
+                ),
+                (
+                    "jump-shortcuts",
+                    "快捷键",
+                    Destination::Section(self.shortcuts_anchor.clone()),
+                ),
+                ("jump-ai", "AI 录入", Destination::Bottom),
+            ]
+            .into_iter()
+            .map(|(id, label, destination)| {
+                button(id)
+                    .debug_selector(move || id.into())
+                    .custom(crate::view::quiet_variant(cx))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .child(control_label(label, MUTED))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.focus_handle);
+                        match &destination {
+                            Destination::Top => this.panel_scroll[2].set_offset(Point::default()),
+                            Destination::Bottom => this.panel_scroll[2].scroll_to_bottom(),
+                            Destination::Section(anchor) => {
+                                anchor.scroll_to(window, cx);
+                                window.on_next_frame(|window, _| window.refresh());
+                            }
+                        }
+                        cx.notify();
+                    }))
+            }),
+        )
+    }
+
     pub(crate) fn settings_panel(&self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .debug_selector(|| "settings-column".into())
@@ -39,7 +84,13 @@ impl ForceView {
                             .when(wide, |column| column.w(px(280.)).flex_shrink_0())
                             .when(!wide, |column| column.w_full())
                             .child(self.settings_timing(cx))
-                            .when(wide, |column| column.child(self.settings_about(cx))),
+                            .when(wide, |column| {
+                                column.child(self.settings_about(cx)).child(
+                                    settings_shortcuts()
+                                        .id("settings-shortcuts-section")
+                                        .anchor_scroll(Some(self.shortcuts_anchor.clone())),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -51,10 +102,20 @@ impl ForceView {
                             .flex_col()
                             .gap(px(24.))
                             .child(self.settings_classifications(cx))
-                            .child(self.settings_tags(cx)),
+                            .child(
+                                self.settings_tags(cx)
+                                    .id("settings-tags-section")
+                                    .anchor_scroll(Some(self.settings_tags_anchor.clone())),
+                            ),
                     ),
             )
-            .when(!wide, |body| body.child(self.settings_about(cx)))
+            .when(!wide, |body| {
+                body.child(self.settings_about(cx)).child(
+                    settings_shortcuts()
+                        .id("settings-shortcuts-section")
+                        .anchor_scroll(Some(self.shortcuts_anchor.clone())),
+                )
+            })
             .child(self.settings_ai(wide, cx))
     }
 
@@ -115,10 +176,10 @@ impl ForceView {
                     .flex_col()
                     .gap(px(0.))
                     .child(
-                        div().child("兼容 OpenAI Chat Completions；Key 只保存在本机数据目录的 ai.json（权限 0600）；"),
+                        div().child("使用兼容 OpenAI 的接口。API Key 只保存在本机。"),
                     )
                     .child(
-                        div().child("只有主动点“解析”才发送输入、当前时间和活动名称，不发送历史记录/路径。"),
+                        div().child("仅在点「解析」时发送输入、当前时间和活动名称，不发送历史记录或路径。"),
                     ),
             )
             .child(inputs)
@@ -905,6 +966,51 @@ pub(crate) const TAG_COLORS: [(&str, &str); 7] = [
     ("紫灰", "#8A7B9D"),
 ];
 
+fn settings_shortcuts() -> Div {
+    let rows = [
+        ("新任务", "⌘N", "Ctrl N"),
+        ("安排日程", "⌘2", "Ctrl 2"),
+        ("补记时间", "⌘3", "Ctrl 3"),
+        ("随手记", "⇧⌘N", "Ctrl Shift N"),
+        ("智能录入", "⌘5", "Ctrl 5"),
+        ("提交当前表单", "⌘↩", "Ctrl Enter"),
+        ("搜索记录", "⌘F", "Ctrl F"),
+        ("开始 / 暂停 / 继续", "⌘P", "Ctrl P"),
+        ("结束本次计时", "⇧⌘P", "Ctrl Shift P"),
+        ("打开设置", "⌘,", "Ctrl ,"),
+        ("显示 / 隐藏主窗口", "⇧⌘M", "Ctrl Shift M"),
+    ];
+    settings_section(
+        "快捷键",
+        div()
+            .debug_selector(|| "settings-shortcuts".into())
+            .w_full()
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(rows.into_iter().map(|(title, mac, other)| {
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(13.))
+                    .child(title)
+                    .child(
+                        div()
+                            .rounded(px(5.))
+                            .bg(rgb(SURFACE))
+                            .px(px(7.))
+                            .py(px(2.))
+                            .text_color(rgb(MUTED))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(crate::view::key_hint(mac, other)),
+                    )
+            })),
+    )
+}
+
 fn settings_section(title: &'static str, content: impl IntoElement) -> Div {
     div()
         .w_full()
@@ -1016,6 +1122,37 @@ mod layout_tests {
     use crate::headless_ui_tests::ManagerHarness;
     use crate::model::Page;
     use gpui::{TestAppContext, point, px};
+
+    #[gpui::test]
+    fn settings_links_fit_header_and_jump_to_both_ends(cx: &mut TestAppContext) {
+        for (width, height) in [(1040., 780.), (780., 620.)] {
+            let mut manager = ManagerHarness::new_on_page(cx, width, height, Page::Settings);
+            let viewport = manager.bounds("manager-viewport");
+            // ScrollAnchor uses a native next-frame callback. Check intermediate
+            // section jumps on macOS, and synchronous top/bottom jumps here.
+            let header = manager.bounds("manager-header");
+            let mut right = header.left();
+            for link in ["jump-timing", "jump-tags", "jump-shortcuts", "jump-ai"] {
+                let bounds = manager.bounds(link);
+                assert!(bounds.left() >= right && bounds.right() <= header.right());
+                assert!(bounds.top() >= header.top() && bounds.bottom() <= header.bottom());
+                right = bounds.right();
+            }
+            for (link, section) in [
+                ("jump-ai", "ai-endpoint-input"),
+                ("jump-timing", "settings-pin"),
+            ] {
+                manager.click(link);
+                manager.cx.update(|window, _| window.refresh());
+                manager.cx.run_until_parked();
+                let bounds = manager.bounds(section);
+                assert!(
+                    bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                    "{width} {link} {bounds:?} {viewport:?}"
+                );
+            }
+        }
+    }
 
     fn reveal_in_page(manager: &mut ManagerHarness, selector: &'static str) {
         let viewport = manager.bounds("manager-viewport");

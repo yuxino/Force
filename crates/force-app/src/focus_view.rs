@@ -26,7 +26,13 @@ impl ForceView {
             (self.today.focus_seconds as f32 / (self.goal.max(1) as f32 * 60.)).clamp(0., 1.);
         let total = compact_time(self.today.focus_seconds);
         let goal = compact_time(i64::from(self.goal) * 60);
-        let summary = format!("今日专注 {total}，每日目标 {goal}");
+        let remaining = i64::from(self.goal) * 60 - self.today.focus_seconds;
+        let progress = if remaining <= 0 {
+            "今日目标已达成".to_owned()
+        } else {
+            format!("还差 {}", short_time(remaining))
+        };
+        let summary = format!("今日专注 {total}，每日目标 {goal}，{progress}");
         div()
             .debug_selector(|| "focus-summary".into())
             .flex_shrink_0()
@@ -47,13 +53,14 @@ impl ForceView {
                             .flex()
                             .items_baseline()
                             .gap(px(12.))
-                            .child(section_heading("今日专注").text_size(px(14.)))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(MUTED))
-                                    .child(Local::now().format("%-m月%-d日").to_string()),
-                            ),
+                            .child(section_heading("今日专注").text_size(px(15.)))
+                            .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child(
+                                if remaining <= 0 {
+                                    progress
+                                } else {
+                                    Local::now().format("%-m月%-d日").to_string()
+                                },
+                            )),
                     )
                     .child(
                         div()
@@ -89,8 +96,10 @@ impl ForceView {
             .child(
                 div()
                     .debug_selector(|| "focus-day-progress".into())
-                    .h(px(2.))
+                    .h(px(4.))
                     .w_full()
+                    .rounded_full()
+                    .overflow_hidden()
                     .bg(rgb(LINE))
                     .child(
                         div()
@@ -557,7 +566,9 @@ impl ForceView {
                             disabled,
                         )
                         .debug_selector(|| "start-focus".into())
-                        .tooltip(if self.task_has_unsaved_changes(cx) {
+                        .tooltip(if self.task_tag_error().is_some() {
+                            "先选择活动"
+                        } else if self.task_has_unsaved_changes(cx) {
                             "先保存或撤销修改"
                         } else if self.browsing_other_timer() {
                             "暂停当前计时或结束当前休息，再开始所选任务；已计时间保留"
@@ -686,7 +697,12 @@ impl ForceView {
                             .flex()
                             .flex_col()
                             .when(tasks.is_empty() && standalone.is_empty(), |list| {
-                                list.child(crate::view::empty_hint("还没有任务"))
+                                list.child(
+                                    crate::view::empty_hint(
+                                        "选好活动后，就可以保存任务或直接计时。",
+                                    )
+                                    .line_height(px(20.)),
+                                )
                             })
                             .children(tasks.into_iter().map(|task| {
                                 let id = task.id;
@@ -727,10 +743,11 @@ impl ForceView {
                                     .w_full()
                                     .h(px(64.))
                                     .px(px(12.))
-                                    .rounded(px(0.))
+                                    .rounded(px(9.))
                                     .border_0()
-                                    .border_b_1()
-                                    .border_color(rgb(LINE))
+                                    .when(selected, |row| {
+                                        row.bg(surface_gradient(0xeff1f6, 0xe5e8ef, 180.))
+                                    })
                                     .justify_start()
                                     .flex_shrink_0()
                                     .tooltip(help)
@@ -747,7 +764,8 @@ impl ForceView {
                                                 column.child(
                                                     div()
                                                         .absolute()
-                                                        .left(px(-12.))
+                                                        .left(px(-9.))
+                                                        .rounded_full()
                                                         .top(px(4.))
                                                         .bottom(px(4.))
                                                         .w(px(2.))
@@ -811,10 +829,11 @@ impl ForceView {
                                     .w_full()
                                     .h(px(64.))
                                     .px(px(12.))
-                                    .rounded(px(0.))
+                                    .rounded(px(9.))
                                     .border_0()
-                                    .border_b_1()
-                                    .border_color(rgb(LINE))
+                                    .when(selected, |row| {
+                                        row.bg(surface_gradient(0xeff1f6, 0xe5e8ef, 180.))
+                                    })
                                     .justify_start()
                                     .flex_shrink_0()
                                     .tooltip(help)
@@ -830,7 +849,8 @@ impl ForceView {
                                                 column.child(
                                                     div()
                                                         .absolute()
-                                                        .left(px(-12.))
+                                                        .left(px(-9.))
+                                                        .rounded_full()
                                                         .top(px(4.))
                                                         .bottom(px(4.))
                                                         .w(px(2.))

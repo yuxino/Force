@@ -15,16 +15,16 @@ use crate::{
 };
 
 pub(crate) const INK: u32 = 0x1d1d1f;
-pub(crate) const MUTED: u32 = 0x6e6e73;
+pub(crate) const MUTED: u32 = 0x595d66;
 // Surface and interaction roles are deliberately separate: a divider should
 // not look like an input border, and selection should not resemble disabled UI.
-pub(crate) const LINE: u32 = 0xe5e5e7;
-pub(crate) const CONTROL_LINE: u32 = 0xcfcfd4;
+pub(crate) const LINE: u32 = 0xe1e3e9;
+pub(crate) const CONTROL_LINE: u32 = 0xc6c9d1;
 pub(crate) const PAPER: u32 = 0xffffff;
 pub(crate) const CHROME: u32 = 0xf2f2f7;
 pub(crate) const SURFACE: u32 = 0xf2f2f7;
-pub(crate) const HOVER: u32 = 0xebebee;
-pub(crate) const PRESSED: u32 = 0xe8e8ec;
+pub(crate) const HOVER: u32 = 0xe9ebf0;
+pub(crate) const PRESSED: u32 = 0xe7e8ec;
 pub(crate) const SELECTED: u32 = 0xe4e4e9;
 pub(crate) const DESTRUCTIVE: u32 = 0xb3261e;
 // Graphite is the single interactive tint. Force keeps its black/white
@@ -150,6 +150,11 @@ pub(crate) fn shell_content_width(window: &Window) -> f32 {
     (shell_main_width(window).min(CONTENT_MAX_WIDTH) - 2. * shell_gutter(window)).max(240.)
 }
 
+/// Keep toolbar controls aligned to the centered column on large displays.
+pub(crate) fn toolbar_gutter(window: &Window) -> f32 {
+    (shell_main_width(window) - shell_content_width(window)) / 2.
+}
+
 pub(crate) fn focus_operation_width(window: &Window) -> f32 {
     (shell_content_width(window) - TASK_SIDEBAR_WIDTH - 32. - 4.).max(260.)
 }
@@ -232,7 +237,13 @@ impl ForceView {
         let active = self.page == page;
         let count = (page == Page::Focus).then(|| self.unfinished_task_count());
         let tooltip = count.map_or_else(
-            || label.to_owned(),
+            || {
+                if page == Page::Settings {
+                    shortcut(label, ",", ",")
+                } else {
+                    label.to_owned()
+                }
+            },
             |count| format!("{label} · {count} 项未完成"),
         );
         // Button content wrappers shrink auto-width descendants in GPUI
@@ -267,9 +278,11 @@ impl ForceView {
             .px(px(if wide { 10. } else { 0. }))
             .justify_start()
             .flex_shrink_0()
-            .tooltip(tooltip)
+            .when(!wide || page == Page::Settings, |button| {
+                button.tooltip(tooltip)
+            })
             .when(active, |button| {
-                button.bg(surface_gradient(0xededf2, 0xdfe0e6, 180.))
+                button.bg(surface_gradient(0xe6e9f0, 0xd9dde6, 180.))
             })
             .child(
                 div()
@@ -311,6 +324,9 @@ impl ForceView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.page != page || page == Page::Agenda {
                     this.navigate(page, window, cx);
+                } else if let Some(scroll) = this.page_scroll() {
+                    scroll.set_offset(point(px(0.), px(0.)));
+                    cx.notify();
                 }
             }))
     }
@@ -604,7 +620,7 @@ impl ForceView {
             )
     }
 
-    fn top_toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn top_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let title = match self.page {
             Page::Agenda => "日历",
             Page::Focus => "今天",
@@ -622,7 +638,7 @@ impl ForceView {
             .border_b_1()
             .border_color(rgb(LINE))
             .bg(rgba(0x00000000))
-            .px(px(if compact { 24. } else { 32. }))
+            .px(px(toolbar_gutter(window)))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -658,6 +674,9 @@ impl ForceView {
                         .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
                 )
             })
+            .when(self.page == Page::Settings && !self.storage_failed, |row| {
+                row.child(self.settings_links(cx))
+            })
             .when(self.page != Page::Settings, |row| {
                 row.child(
                     primary_button("global-new-task")
@@ -666,10 +685,15 @@ impl ForceView {
                         .px(px(11.))
                         .rounded(px(7.))
                         .flex_shrink_0()
-                        .icon(control_icon(Icon::new(IconName::Plus).size(px(14.)), PAPER))
+                        .child(control_icon(Icon::new(IconName::Plus).size(px(14.)), PAPER))
                         .child(control_label("新建", PAPER))
-                        .icon(control_icon(
-                            Icon::new(IconName::ChevronDown).size(px(11.)),
+                        .child(control_icon(
+                            Icon::new(if self.creation_menu_open {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .size(px(11.)),
                             PAPER,
                         ))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -683,12 +707,14 @@ impl ForceView {
         div()
             .debug_selector(|| "manager-feedback".into())
             .absolute()
-            .bottom(px(16.))
+            .bottom(px(18.))
             .right(px(24.))
+            .occlude()
             .max_w(px(360.))
-            .p(px(12.))
-            .rounded(px(8.))
-            .bg(rgb(INK))
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(12.))
+            .bg(surface_gradient(0x303139, INK, 180.))
             .border_1()
             .border_color(rgb(INK))
             .flex()
@@ -713,7 +739,7 @@ impl ForceView {
                             .hover(rgb(0x303030).into())
                             .active(rgb(0x414141).into()),
                     )
-                    .size(px(24.))
+                    .size(px(28.))
                     .icon(control_icon(IconName::Close, PAPER))
                     .tooltip("关闭提示")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -721,6 +747,21 @@ impl ForceView {
                         cx.notify();
                     })),
             )
+    }
+
+    fn page_scroll(&self) -> Option<&ScrollHandle> {
+        Some(
+            &self.panel_scroll[match self.page {
+                Page::Agenda => return None,
+                Page::Focus => 0,
+                Page::Records => 1,
+                Page::Settings => 2,
+                Page::Analysis => 3,
+                Page::Countdown => 4,
+                Page::Habits => 5,
+                Page::Usage => 6,
+            }],
+        )
     }
 
     fn management_page(
@@ -735,15 +776,9 @@ impl ForceView {
         if self.page == Page::Focus {
             return self.focus_panel(compact, window, cx).into_any_element();
         }
-        let scroll = &self.panel_scroll[match self.page {
-            Page::Agenda | Page::Focus => 0,
-            Page::Records => 1,
-            Page::Settings => 2,
-            Page::Analysis => 3,
-            Page::Countdown => 4,
-            Page::Habits => 5,
-            Page::Usage => 6,
-        }];
+        let scroll = self
+            .page_scroll()
+            .expect("calendar and today have their own scroll views");
         div()
             .debug_selector(|| "manager-viewport".into())
             .flex_1()
@@ -848,7 +883,7 @@ impl Render for ForceView {
                     .flex_col()
                     .rounded_l(px(18.))
                     .bg(surface_gradient(0xffffff, 0xf2f3f7, 180.))
-                    .child(self.top_toolbar(compact, cx))
+                    .child(self.top_toolbar(window, cx))
                     .child(self.management_page(compact, window, cx)),
             )
             .when_some(
@@ -883,7 +918,7 @@ impl Render for ForceView {
                 body.child(self.smart_entry_sheet(window, cx))
             })
             .when(self.creation_menu_open, |body| {
-                body.child(self.creation_menu_layer(cx))
+                body.child(self.creation_menu_layer(window, cx))
             })
             .when(self.daily_prompt.visible, |body| {
                 body.child(self.daily_prompt_layer(window, cx))
@@ -906,22 +941,24 @@ pub(crate) fn choice_button(
     selected_surface: u32,
     cx: &App,
 ) -> Button {
-    button(id).custom(
-        ButtonCustomVariant::new(cx)
-            .color(if selected {
-                rgb(selected_surface).into()
-            } else {
-                rgba(0x00000000).into()
-            })
-            .foreground(rgb(if selected { INK } else { MUTED }).into())
-            .border(if selected {
-                rgb(LINE).into()
-            } else {
-                rgba(0x00000000).into()
-            })
-            .hover(rgb(HOVER).into())
-            .active(rgb(PRESSED).into()),
-    )
+    button(id)
+        .when(selected, |button| button.font_weight(FontWeight::MEDIUM))
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(if selected {
+                    rgb(selected_surface).into()
+                } else {
+                    rgba(0x00000000).into()
+                })
+                .foreground(rgb(if selected { INK } else { MUTED }).into())
+                .border(if selected {
+                    rgb(CONTROL_LINE).into()
+                } else {
+                    rgba(0x00000000).into()
+                })
+                .hover(rgb(HOVER).into())
+                .active(rgb(PRESSED).into()),
+        )
 }
 
 pub(crate) fn quiet_variant(cx: &App) -> ButtonCustomVariant {
@@ -1158,6 +1195,14 @@ pub(crate) fn task_heading(title: &str) -> impl IntoElement {
         .line_clamp(2)
         .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
         .child(label)
+}
+
+pub(crate) fn key_hint(mac: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        other
+    }
 }
 
 pub(crate) fn shortcut(label: &str, mac: &str, other: &str) -> String {

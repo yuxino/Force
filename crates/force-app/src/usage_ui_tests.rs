@@ -899,6 +899,9 @@ fn usage_clear_requires_confirmation_and_preserves_enabled(cx: &mut TestAppConte
         assert_eq!(view.usage.week.total_seconds, 0);
         assert!(view.usage.week.apps.is_empty());
         assert!(view.usage.week.windows.is_empty());
+        assert!(view.usage.today_data.activities.is_empty());
+        assert!(view.usage.week_data.activities.is_empty());
+        assert!(view.usage.current_activity().is_none());
         // The switch and idle threshold survive; the error and toast settle.
         assert!(view.usage.enabled);
         assert_eq!(view.usage.idle_seconds, 300);
@@ -1556,4 +1559,121 @@ fn usage_insights_meta_hourly_and_recent_helpers_are_consistent() {
     );
     assert_eq!(state.today_data.hourly[first_hour as usize], 3_600);
     assert_eq!(state.today_data.hourly[second_hour as usize], 3_600);
+}
+
+#[gpui::test]
+fn usage_old_history_is_clearable_even_when_both_ranges_are_empty(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new(cx, 780., 620.);
+    update_usage(&mut manager, |usage| {
+        usage.supported = true;
+        usage.window_titles = true;
+    });
+    seed_exact_segments(
+        &mut manager,
+        &[(ATLAS_APP_ID, LONG_APP, LONG_WINDOW, 100, 130)],
+    );
+    manager.click("usage-tab");
+    manager.bounds("usage-empty");
+    reveal(&mut manager, "usage-clear");
+    let before = manager.bounds("usage-panel").size.height;
+    manager.click("usage-clear");
+    manager.cx.simulate_prompt_answer("取消");
+    settle(&mut manager);
+    manager.click("usage-clear");
+    manager.cx.simulate_prompt_answer("清除");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(
+            view.store
+                .as_ref()
+                .unwrap()
+                .usage_segments()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!view.usage.enabled);
+    });
+    assert!(manager.bounds("usage-panel").size.height < before);
+}
+
+#[gpui::test]
+fn usage_refresh_loads_settings_but_defers_history_until_visible(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new(cx, 1040., 780.);
+    let now = Local::now().timestamp();
+    seed_exact_segments(
+        &mut manager,
+        &[(ATLAS_APP_ID, LONG_APP, LONG_WINDOW, now - 60, now)],
+    );
+    manager.view.update(&mut manager.cx, |view, cx| {
+        let store = view.store.as_mut().unwrap();
+        store.set_usage_enabled(true).unwrap();
+        store.set_usage_idle_seconds(120).unwrap();
+        view.refresh(cx);
+        assert!(view.usage.enabled);
+        assert_eq!(view.usage.idle_seconds, 120);
+        assert_eq!(view.usage.week.total_seconds, 0);
+    });
+    manager.click("usage-tab");
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert_eq!(view.usage.week.total_seconds, 60);
+        view.hide_manager(window, cx);
+        view.store.as_mut().unwrap().clear_usage_history().unwrap();
+        view.tick(cx);
+        assert_eq!(view.usage.week.total_seconds, 60);
+        view.show_manager(window, cx);
+        assert_eq!(view.usage.week.total_seconds, 0);
+    });
+}
+
+#[gpui::test]
+fn usage_long_rankings_page_independently_and_reset_on_range_change(cx: &mut TestAppContext) {
+    for (width, height) in [(1040., 780.), (780., 620.)] {
+        let mut manager = open_usage_with(cx, width, height, |usage| {
+            usage.supported = true;
+            usage.window_titles = true;
+            for index in 0..17 {
+                let app_id = format!("dev.synthetic.sample{index}");
+                let seconds = 100 - index;
+                usage.today.apps.push(UsageAppTotal {
+                    app_id: app_id.clone(),
+                    app_name: LONG_APP.into(),
+                    seconds,
+                });
+                usage.today.windows.push(UsageWindowTotal {
+                    app_id,
+                    app_name: LONG_APP.into(),
+                    window_title: LONG_WINDOW.into(),
+                    seconds,
+                });
+                usage.today.total_seconds += seconds;
+            }
+            usage.week = usage.today.clone();
+        });
+        manager.bounds("usage-app-row-7");
+        manager.bounds("usage-window-row-7");
+        assert!(!has_selector(&mut manager, "usage-app-row-8"));
+        assert!(!has_selector(&mut manager, "usage-window-row-8"));
+        reveal(&mut manager, "usage-apps-next");
+        manager.click("usage-apps-next");
+        manager.bounds("usage-app-row-8");
+        manager.bounds("usage-window-row-0");
+        reveal(&mut manager, "usage-windows-next");
+        manager.click("usage-windows-next");
+        manager.bounds("usage-window-row-15");
+        let full = manager.bounds("usage-windows-card").size.height;
+        manager.click("usage-windows-next");
+        manager.bounds("usage-window-row-16");
+        assert!(manager.bounds("usage-windows-card").size.height < full / 2.);
+        manager.click("usage-windows-prev");
+        assert_eq!(manager.bounds("usage-windows-card").size.height, full);
+        manager.bounds("usage-app-row-8");
+        manager.scroll("manager-viewport", 3000.);
+        manager.click("usage-range-week");
+        manager.view.read_with(&manager.cx, |view, _| {
+            assert_eq!(view.usage.range, UsageRange::Week);
+            assert_eq!((view.usage.apps_page, view.usage.windows_page), (0, 0));
+        });
+        manager.bounds("usage-app-row-0");
+        manager.bounds("usage-window-row-0");
+    }
 }

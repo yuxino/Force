@@ -8,7 +8,7 @@ use gpui_component::{Icon, IconName, button::ButtonVariants, tooltip::Tooltip};
 use crate::{
     label::single_line,
     life_model::{LifeEdit, habit_summary_label},
-    model::ForceView,
+    model::{ForceView, Page},
     view::{
         CONTROL_LINE, DESTRUCTIVE, HABIT_DONE_BOTTOM, HABIT_DONE_TOP, INK, LINE, MUTED, PAPER,
         button, control_icon, control_label, primary_button, quiet_variant, surface_gradient,
@@ -46,14 +46,15 @@ impl ForceView {
             None
         } else if done_today == habits.len() {
             Some((
-                format!("{} 个习惯 · 今天全部完成", habits.len()),
+                format!("今天已全部打卡  {done_today} / {}", habits.len()),
                 HABIT_DONE_BOTTOM,
             ))
-        } else if done_today == 0 {
-            Some((format!("{} 个习惯 · 今天还没打卡", habits.len()), MUTED))
         } else {
             Some((
-                format!("{} 个习惯 · 今天完成 {} 个", habits.len(), done_today),
+                format!(
+                    "今天已打卡  {done_today} / {}    点击日期可补打卡或取消",
+                    habits.len()
+                ),
                 MUTED,
             ))
         };
@@ -63,7 +64,7 @@ impl ForceView {
             .px(px(12.))
             .flex_shrink_0()
             .icon(control_icon(Icon::new(IconName::Plus).size(px(14.)), PAPER))
-            .child(control_label("添加坚持事项", PAPER))
+            .child(control_label("添加习惯", PAPER))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.begin_life_editor(LifeEdit::Add(None), window, cx)
             }));
@@ -199,7 +200,7 @@ impl ForceView {
                     .rounded(px(8.))
                     .border_1()
                     .border_color(if is_today && !done {
-                        rgb(CONTROL_LINE)
+                        rgb(INK)
                     } else {
                         rgba(0x00000000)
                     })
@@ -213,12 +214,23 @@ impl ForceView {
                     .justify_center()
                     .text_size(px(12.))
                     .text_color(rgb(if done { PAPER } else { MUTED }))
-                    .hover(|style| style.border_color(rgb(CONTROL_LINE)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_habit_day(id, day, cx);
+                    .font_weight(if is_today {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .hover(|style| style.border_color(rgb(INK)))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 1 {
+                            this.toggle_habit_day(id, day, cx);
+                        }
                     }))
                     .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-                    .child(day.day().to_string()),
+                    .child(if is_today {
+                        "今".to_owned()
+                    } else {
+                        day.day().to_string()
+                    }),
             );
         }
         let detail = habit_summary_label(item, today);
@@ -303,6 +315,13 @@ impl ForceView {
                             .gap(px(1.))
                             .child(
                                 single_line(item.title.clone(), 16.)
+                                    .id(("habit-name", id as u64))
+                                    .tooltip({
+                                        let title = item.title.clone();
+                                        move |window, cx| {
+                                            Tooltip::new(title.clone()).build(window, cx)
+                                        }
+                                    })
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(INK)),
                             )
@@ -323,6 +342,23 @@ impl ForceView {
                             .flex()
                             .items_center()
                             .gap(px(2.))
+                            .child(
+                                button(("habit-analysis", id as u64))
+                                    .debug_selector(move || format!("habit-analysis-{id}"))
+                                    .custom(quiet_variant(cx))
+                                    .h(px(26.))
+                                    .px(px(6.))
+                                    .child(control_label("看统计", MUTED))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.navigate(Page::Analysis, window, cx);
+                                        this.show_analysis_scope(
+                                            crate::analysis_model::AnalysisScope::Habits,
+                                            window,
+                                            cx,
+                                        );
+                                        this.select_life_chart_item(id, cx);
+                                    })),
+                            )
                             .child(
                                 button(("habit-backfill", id as u64))
                                     .debug_selector(move || format!("habit-backfill-{id}"))

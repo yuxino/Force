@@ -12,7 +12,7 @@ use gpui::{Context, FocusHandle, MouseDownEvent, Window, prelude::*, *};
 use gpui_component::{Icon, IconName, button::ButtonVariants};
 
 use crate::{
-    countdown::{countdown_accent, countdown_label},
+    countdown::{countdown_label, countdown_text_accent},
     editor_dialog,
     label::single_line,
     model::{ForceView, Page},
@@ -26,7 +26,6 @@ const PROMPT_FILE: &str = "daily_prompt.txt";
 
 pub(crate) struct DailyPromptState {
     pub(crate) visible: bool,
-    pub(crate) prompt_day: Option<NaiveDate>,
     pub(crate) scroll: ScrollHandle,
     last_shown_on: Option<NaiveDate>,
     pub(crate) focus_handle: FocusHandle,
@@ -36,7 +35,6 @@ impl DailyPromptState {
     pub(crate) fn new(cx: &mut Context<ForceView>, data_dir: &Path) -> Self {
         Self {
             visible: false,
-            prompt_day: None,
             scroll: ScrollHandle::new(),
             last_shown_on: read_prompt_day(data_dir),
             focus_handle: cx.focus_handle(),
@@ -86,21 +84,27 @@ impl ForceView {
         // A new day reuses this state, so reopen the prompt at the top.
         self.daily_prompt.scroll.set_offset(point(px(0.), px(0.)));
         self.daily_prompt.visible = true;
-        self.daily_prompt.prompt_day = Some(today);
+        self.remember_visible_prompt();
         cx.notify();
+    }
+
+    // A hidden manager may prepare the prompt at midnight. Count it once
+    // the window opens, even if the user quits without pressing Close.
+    pub(crate) fn remember_visible_prompt(&mut self) {
+        if !self.compact && self.daily_prompt.visible {
+            let today = Local::now().date_naive();
+            if self.daily_prompt.last_shown_on != Some(today) {
+                self.daily_prompt.last_shown_on = Some(today);
+                write_prompt_day(&self.data_dir, today);
+            }
+        }
     }
 
     pub(crate) fn dismiss_daily_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.daily_prompt.visible {
             return;
         }
-        let day = self
-            .daily_prompt
-            .prompt_day
-            .unwrap_or_else(|| Local::now().date_naive());
         self.daily_prompt.visible = false;
-        self.daily_prompt.last_shown_on = Some(day);
-        write_prompt_day(&self.data_dir, day);
         window.focus(&self.focus_handle);
         cx.notify();
     }
@@ -117,7 +121,6 @@ impl ForceView {
 
     pub(crate) fn daily_prompt_layer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let today = Local::now().date_naive();
-        let countdowns = self.countdown_items.clone();
         let habits: Vec<_> = self
             .life
             .board
@@ -127,10 +130,13 @@ impl ForceView {
                     .items
                     .iter()
                     .filter(|item| item.kind == LifeKind::CheckIn)
-                    .cloned()
                     .collect()
             })
             .unwrap_or_default();
+        // Leave room for check-in actions above the fold in a mixed prompt.
+        let countdowns = self
+            .countdowns_by_priority(today)
+            .take(if habits.is_empty() { 4 } else { 2 });
         let title = if habits.is_empty() {
             "别忘了这些日子"
         } else {
@@ -141,18 +147,41 @@ impl ForceView {
             .custom(quiet_variant(cx))
             .size(px(28.))
             .icon(control_icon(IconName::Close, MUTED))
-            .tooltip("今天知道了")
+            .tooltip("关闭（Esc）")
             .on_click(cx.listener(|this, _, window, cx| this.dismiss_daily_prompt(window, cx)));
         // Keep one handle for the prompt's lifetime. A handle created per render
         // would reset the wheel offset on every frame and the list could not scroll.
         let mut content =
             editor_dialog::fields("daily-prompt-fields", &self.daily_prompt.scroll).max_h(px(430.));
-        if !countdowns.is_empty() {
-            content = content.child(section_heading("倒数日")).child(
-                div().w_full().flex().flex_col().gap(px(8.)).children(
-                    countdowns.iter().take(4).map(|item| {
+        if !self.countdown_items.is_empty() {
+            let count = self.countdown_items.len();
+            let heading = div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .flex_shrink_0()
+                .child(section_heading("倒数日"))
+                .child(
+                    button("daily-open-countdowns")
+                        .debug_selector(|| "daily-open-countdowns".into())
+                        .custom(quiet_variant(cx))
+                        .h(px(28.))
+                        .px(px(8.))
+                        .child(control_label(format!("查看全部（{count}）"), MUTED))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.navigate(Page::Countdown, window, cx)
+                        })),
+                );
+            content = content.child(heading).child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(countdowns.map(|item| {
                         let days = (item.target_date - today).num_days();
-                        let accent = countdown_accent(days);
+                        let accent = countdown_text_accent(days);
                         div()
                             .debug_selector({
                                 let id = item.id;
@@ -192,6 +221,16 @@ impl ForceView {
                                     .gap(px(1.))
                                     .child(
                                         single_line(item.title.clone(), 14.)
+                                            .id(("daily-countdown-name", item.id as u64))
+                                            .tooltip({
+                                                let title = item.title.clone();
+                                                move |window, cx| {
+                                                    gpui_component::tooltip::Tooltip::new(
+                                                        title.clone(),
+                                                    )
+                                                    .build(window, cx)
+                                                }
+                                            })
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(rgb(INK)),
                                     )
@@ -211,12 +250,29 @@ impl ForceView {
                                     .text_color(rgb(accent))
                                     .child(countdown_label(days)),
                             )
-                    }),
-                ),
+                    })),
             );
         }
         if !habits.is_empty() {
-            content = content.child(section_heading("每天坚持")).child(
+            let done = habits
+                .iter()
+                .filter(|item| item.check_in_days().iter().any(|entry| entry.day == today))
+                .count();
+            let heading = div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .flex_shrink_0()
+                .child(section_heading("每天坚持"))
+                .child(
+                    div()
+                        .debug_selector(|| "daily-habit-progress".into())
+                        .text_size(px(13.))
+                        .text_color(rgb(MUTED))
+                        .child(format!("已打卡  {done} / {}", habits.len())),
+                );
+            content = content.child(heading).child(
                 div()
                     .w_full()
                     .flex()
@@ -226,26 +282,7 @@ impl ForceView {
                         let id = item.id;
                         let done_today =
                             item.check_in_days().iter().any(|entry| entry.day == today);
-                        let summary = item.check_in_summary(today);
-                        let detail = if summary.total_days == 0 {
-                            "还没开始，今天就是第一天。".to_owned()
-                        } else if done_today {
-                            format!(
-                                "已打卡 · 连续 {} 天 · 共 {} 次",
-                                summary.streak_days, summary.count
-                            )
-                        } else if summary.streak_days == 0 {
-                            let last = item
-                                .check_in_days()
-                                .iter()
-                                .rev()
-                                .find(|entry| entry.day <= today)
-                                .map(|entry| entry.day.format("%m-%d").to_string())
-                                .unwrap_or_else(|| "—".to_owned());
-                            format!("上次打卡 {last} · 共 {} 次", summary.count)
-                        } else {
-                            format!("连续 {} 天 · 共 {} 次", summary.streak_days, summary.count)
-                        };
+                        let detail = crate::life_model::habit_summary_label(item, today);
                         let action: AnyElement = if done_today {
                             div()
                                 .flex_shrink_0()
@@ -303,6 +340,16 @@ impl ForceView {
                                     .gap(px(2.))
                                     .child(
                                         single_line(item.title.clone(), 14.)
+                                            .id(("daily-title", item.id as u64))
+                                            .tooltip({
+                                                let title = item.title.clone();
+                                                move |window, cx| {
+                                                    gpui_component::tooltip::Tooltip::new(
+                                                        title.clone(),
+                                                    )
+                                                    .build(window, cx)
+                                                }
+                                            })
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(rgb(INK)),
                                     )
@@ -330,16 +377,18 @@ impl ForceView {
                     ),
             )
             .child(div().flex_1())
-            .child(
-                button("daily-prompt-habits")
-                    .debug_selector(|| "daily-prompt-habits".into())
-                    .custom(quiet_variant(cx))
-                    .h(px(36.))
-                    .child(control_label("查看习惯", INK))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.daily_prompt_habits(window, cx)),
-                    ),
-            )
+            .when(!habits.is_empty(), |footer| {
+                footer.child(
+                    button("daily-prompt-habits")
+                        .debug_selector(|| "daily-prompt-habits".into())
+                        .custom(quiet_variant(cx))
+                        .h(px(36.))
+                        .child(control_label("查看习惯", INK))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.daily_prompt_habits(window, cx)),
+                        ),
+                )
+            })
             .child(
                 primary_button("daily-prompt-close")
                     .debug_selector(|| "daily-prompt-close".into())

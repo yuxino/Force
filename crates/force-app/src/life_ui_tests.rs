@@ -210,7 +210,16 @@ fn habit_analysis_can_choose_subject_metric_and_displayed_modules(cx: &mut TestA
     let first_overview = manager.bounds("life-overview-row-1");
     let second_overview = manager.bounds("life-overview-row-2");
     assert!(first_overview.top() < second_overview.top());
-    manager.bounds("life-overview-day-1-0");
+    for offset in 0..7 {
+        let header = manager.bounds(Box::leak(
+            format!("life-overview-date-{offset}").into_boxed_str(),
+        ));
+        let cell = manager.bounds(Box::leak(
+            format!("life-overview-day-1-{offset}").into_boxed_str(),
+        ));
+        assert!(header.size.height <= px(17.));
+        assert!((header.center().x - cell.center().x).abs() <= px(1.));
+    }
     manager.bounds("life-overview-day-2-6");
     manager.bounds("life-analysis-item-1");
     manager.bounds("life-analysis-log");
@@ -219,8 +228,11 @@ fn habit_analysis_can_choose_subject_metric_and_displayed_modules(cx: &mut TestA
     manager.view.read_with(&manager.cx, |view, _| {
         assert_eq!(view.life.metric, CheckInMetric::Duration)
     });
+    manager.click("life-overview-select-2");
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert_eq!(view.life.board.as_ref().unwrap().chart_item, Some(2));
+    });
     manager.view.update_in(&mut manager.cx, |view, _, cx| {
-        view.select_life_chart_item(2, cx);
         view.set_life_module(LifeModule::Total, false, cx);
     });
     manager.cx.update(|window, _| window.refresh());

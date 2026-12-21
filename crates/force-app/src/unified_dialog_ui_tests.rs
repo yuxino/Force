@@ -37,6 +37,8 @@ fn bind_actions(manager: &mut ManagerHarness) {
         cx.bind_keys([
             KeyBinding::new("escape", crate::ClosePanel, Some("Force")),
             KeyBinding::new("secondary-n", crate::NewTask, None),
+            KeyBinding::new("secondary-f", crate::FindRecords, Some("Force")),
+            KeyBinding::new("secondary-enter", crate::SaveMoment, None),
             KeyBinding::new("secondary-1", crate::CreateTaskTab, Some("Force")),
             KeyBinding::new("secondary-2", crate::CreatePlanTab, Some("Force")),
             KeyBinding::new("secondary-3", crate::CreateRecordTab, Some("Force")),
@@ -44,6 +46,12 @@ fn bind_actions(manager: &mut ManagerHarness) {
         ]);
         cx.on_action(move |_: &crate::ClosePanel, cx| {
             crate::with_force(handle, cx, |view, window, cx| view.close_panel(window, cx));
+        });
+        cx.on_action(move |_: &crate::FindRecords, cx| {
+            crate::with_force(handle, cx, crate::model::ForceView::find_records);
+        });
+        cx.on_action(move |_: &crate::SaveMoment, cx| {
+            crate::with_force(handle, cx, crate::model::ForceView::submit_visible_form);
         });
         cx.on_action(move |_: &crate::NewTask, cx| {
             crate::with_force(handle, cx, |view, window, cx| view.new_task(window, cx));
@@ -217,9 +225,19 @@ fn assert_all_drafts(manager: &ManagerHarness) {
 }
 
 #[gpui::test]
-fn creation_menu_offers_four_intents_on_every_page_and_closes_with_escape(cx: &mut TestAppContext) {
-    for page in [Page::Agenda, Page::Records, Page::Analysis, Page::Focus] {
-        let mut manager = ManagerHarness::new_on_page(cx, 780., 620., page);
+fn creation_menu_aligns_all_five_intents_with_the_trigger_and_closes_with_escape(
+    cx: &mut TestAppContext,
+) {
+    for (page, width) in [
+        (Page::Agenda, 780.),
+        (Page::Records, 780.),
+        (Page::Analysis, 780.),
+        (Page::Focus, 780.),
+        (Page::Usage, 1040.),
+        (Page::Habits, 1040.),
+        (Page::Countdown, 1440.),
+    ] {
+        let mut manager = ManagerHarness::new_on_page(cx, width, 620., page);
         bind_actions(&mut manager);
         let header = manager.bounds("manager-header");
         let sidebar = manager.bounds("manager-sidebar");
@@ -236,10 +254,11 @@ fn creation_menu_offers_four_intents_on_every_page_and_closes_with_escape(cx: &m
         }
         manager.click("global-new-task");
         let menu = manager.bounds("creation-menu");
-        let viewport = Bounds::new(Point::default(), size(px(780.), px(620.)));
+        let viewport = Bounds::new(Point::default(), size(px(width), px(620.)));
+        assert_inside(menu, viewport);
         assert!((menu.size.width - px(252.)).abs() <= px(1.), "{menu:?}");
         assert!(
-            (viewport.right() - menu.right() - px(28.)).abs() <= px(1.),
+            (manager.bounds("global-new-task").right() - menu.right()).abs() <= px(1.),
             "{menu:?}"
         );
         assert!((menu.top() - px(54.)).abs() <= px(1.), "{menu:?}");
@@ -251,6 +270,7 @@ fn creation_menu_offers_four_intents_on_every_page_and_closes_with_escape(cx: &m
             "creation-menu-plan",
             "creation-menu-record",
             "creation-menu-moment",
+            "creation-menu-ai",
         ] {
             let item = manager.bounds(selector);
             assert_inside(item, menu);
@@ -1015,5 +1035,91 @@ fn record_and_moment_use_their_own_date_context(cx: &mut TestAppContext) {
         assert_eq!(view.moments.date.read(cx).value(), today.to_string());
         assert!(view.tasks.is_empty() && view.active.is_empty() && view.history.is_empty());
         assert!(view.agenda.plans.is_empty() && view.record_moments.is_empty());
+    });
+}
+
+#[gpui::test]
+fn creation_arrows_wrap_and_unconfigured_smart_entry_reaches_settings(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
+    manager.click("global-new-task");
+    for (key, index) in [("up", 4), ("down", 0), ("down", 1), ("home", 0), ("end", 4)] {
+        manager.cx.simulate_keystrokes(key);
+        settle(&mut manager);
+        manager.view.update_in(&mut manager.cx, |view, window, _| {
+            assert!(view.creation_menu_focus[index].is_focused(window), "{key}");
+        });
+    }
+    manager.cx.simulate_keystrokes("enter");
+    settle(&mut manager);
+    manager.click("smart-open-settings");
+    settle(&mut manager);
+    assert_eq!(manager.page(), Page::Settings);
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert!(!view.smart_entry.visible);
+        assert!(
+            view.smart_entry
+                .endpoint_input
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+    let endpoint = manager.cx.debug_bounds("ai-endpoint-input").unwrap();
+    assert!(
+        endpoint.top() >= px(56.) && endpoint.bottom() <= px(620.),
+        "{endpoint:?}"
+    );
+}
+
+#[gpui::test]
+fn search_shortcut_focuses_records_and_escape_keeps_manager_open(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
+    bind_actions(&mut manager);
+    manager.cx.simulate_keystrokes("secondary-f");
+    settle(&mut manager);
+    assert_eq!(manager.page(), Page::Records);
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert!(view.record_search.focus_handle(cx).is_focused(window));
+        view.record_search
+            .update(cx, |input, cx| input.set_value("synthetic", window, cx));
+    });
+    settle(&mut manager);
+    assert!(
+        manager
+            .cx
+            .debug_bounds("clear-empty-record-search")
+            .is_some()
+    );
+    manager.cx.simulate_keystrokes("escape");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert!(!view.compact && view.record_search.read(cx).value().is_empty());
+    });
+    manager.click("record-empty-backfill");
+    manager
+        .view
+        .read_with(&manager.cx, |view, _| assert!(view.record_editor.visible));
+}
+
+#[gpui::test]
+fn submit_targets_the_note_above_a_prepared_task(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Focus);
+    bind_actions(&mut manager);
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.selected_tag = 2;
+        view.begin_moment(None, window, cx);
+        view.moments
+            .content
+            .update(cx, |input, cx| input.set_value("纸张样本", window, cx));
+    });
+    settle(&mut manager);
+    manager.cx.simulate_keystrokes("secondary-f");
+    settle(&mut manager);
+    assert_eq!(manager.page(), Page::Focus);
+    manager.cx.simulate_keystrokes("secondary-enter");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(!view.moments.visible);
+        assert!(view.active.is_empty());
+        assert_eq!(view.record_moments[0].content, "纸张样本");
     });
 }

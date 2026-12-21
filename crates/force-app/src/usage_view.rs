@@ -1,8 +1,7 @@
 //! 「使用追踪」: a compact local-only overview of foreground app and window time.
 //!
 //! `UsageState` lives on `ForceView` and is refreshed from the local store.
-//! Toggling here only persists the switch; the model synchronizes the sampler
-//! from `UsageState::enabled`, so this module never starts an OS thread.
+//! The model synchronizes sampling after a tracking setting change.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -19,10 +18,10 @@ use crate::{
     label::single_line,
     model::{ForceView, day_bounds},
     view::{
-        CHART_BLUE, DESTRUCTIVE, INK, LINE, MUTED, PAPER, SURFACE, action_icon, button,
-        choice_button, compact_time, control_icon, control_label, field_label, outlined_button,
-        primary_button, quiet_variant, section_heading, shell_content_width, surface_gradient,
-        timer_font,
+        CHART_BLUE, ControlState as _, DESTRUCTIVE, INK, LINE, MUTED, PAPER, SURFACE, action_icon,
+        button, choice_button, compact_time, control_icon, control_label, field_label,
+        outlined_button, primary_button, quiet_variant, section_heading, shell_content_width,
+        surface_gradient, timer_font,
     },
 };
 
@@ -35,6 +34,13 @@ const ROW_GAP: f32 = 10.;
 const TRACK_HEIGHT: f32 = 4.;
 const HOURLY_BAR_HEIGHT: f32 = 52.;
 const RECENT_ROWS: usize = 8;
+const RANKING_ROWS: usize = 8;
+
+#[derive(Clone, Copy)]
+enum Ranking {
+    Apps,
+    Windows,
+}
 /// The track is INK at about 8% alpha; only the fill carries the chart hue.
 const TRACK_COLOR: u32 = 0x1d1d1f14;
 const SUMMARY_GAP: f32 = 16.;
@@ -133,7 +139,11 @@ impl UsageRangeData {
         let mut hourly = [0i64; 24];
         let slots = local_hour_slots(start, end);
         for activity in &activities {
-            for &(slot_start, slot_end, hour) in &slots {
+            let first = slots.partition_point(|&(_, end, _)| end <= activity.started_at);
+            for &(slot_start, slot_end, hour) in &slots[first..] {
+                if slot_start >= activity.ended_at {
+                    break;
+                }
                 let overlap = activity.ended_at.min(slot_end) - activity.started_at.max(slot_start);
                 if overlap > 0 {
                     hourly[hour as usize] += overlap;
@@ -232,6 +242,9 @@ pub(crate) struct UsageState {
     pub(crate) now: i64,
     pub(crate) today_data: UsageRangeData,
     pub(crate) week_data: UsageRangeData,
+    history_outside_overviews: bool,
+    pub(crate) apps_page: usize,
+    pub(crate) windows_page: usize,
     icons: HashMap<String, Option<Arc<gpui::Image>>>,
 }
 
@@ -260,8 +273,30 @@ impl UsageState {
             now: 0,
             today_data: UsageRangeData::default(),
             week_data: UsageRangeData::default(),
+            history_outside_overviews: false,
+            apps_page: 0,
+            windows_page: 0,
             icons: HashMap::new(),
         }
+    }
+
+    pub(crate) fn reset_history(&mut self) {
+        self.today = empty_overview();
+        self.week = empty_overview();
+        self.today_data = UsageRangeData::default();
+        self.week_data = UsageRangeData::default();
+        self.icons.clear();
+        self.history_outside_overviews = false;
+        self.apps_page = 0;
+        self.windows_page = 0;
+        self.error = None;
+    }
+
+    pub(crate) fn refresh_settings(&mut self, store: &Store) -> force_core::Result<()> {
+        let settings = store.usage_settings()?;
+        self.enabled = settings.enabled;
+        self.idle_seconds = settings.idle_seconds;
+        Ok(())
     }
 
     /// Reads the persisted switch and recomputes both overviews:
@@ -283,9 +318,10 @@ impl UsageState {
         let (week_start, _) = day_bounds(week_start);
         let today_overview = store.usage_overview(today_start, now)?;
         let week_overview = store.usage_overview(week_start, now)?;
-        let today_raw = store.usage_segments_overlapping(today_start, now)?;
+        let history_outside_overviews =
+            week_overview.total_seconds == 0 && store.has_usage_history()?;
         let week_raw = store.usage_segments_overlapping(week_start, now)?;
-        let today_data = UsageRangeData::from_segments(&today_raw, today_start, now);
+        let today_data = UsageRangeData::from_segments(&week_raw, today_start, now);
         let week_data = UsageRangeData::from_segments(&week_raw, week_start, now);
 
         for app_id in today_overview
@@ -312,10 +348,15 @@ impl UsageState {
 
         self.enabled = settings.enabled;
         self.idle_seconds = settings.idle_seconds;
+        self.history_outside_overviews = history_outside_overviews;
         self.today = today_overview;
         self.week = week_overview;
         self.today_data = today_data;
         self.week_data = week_data;
+        let last_app_page = self.selected().apps.len().saturating_sub(1) / RANKING_ROWS;
+        let last_window_page = self.selected().windows.len().saturating_sub(1) / RANKING_ROWS;
+        self.apps_page = self.apps_page.min(last_app_page);
+        self.windows_page = self.windows_page.min(last_window_page);
         self.now = now;
         self.error = None;
         Ok(())
@@ -326,6 +367,8 @@ impl UsageState {
             return;
         }
         self.range = range;
+        self.apps_page = 0;
+        self.windows_page = 0;
         cx.notify();
     }
 
@@ -362,10 +405,15 @@ impl UsageState {
     }
 
     fn has_records(&self) -> bool {
-        usage_overview_has_data(&self.today) || usage_overview_has_data(&self.week)
+        self.history_outside_overviews
+            || usage_overview_has_data(&self.today)
+            || usage_overview_has_data(&self.week)
     }
 
     fn empty_copy(&self) -> (&'static str, &'static str) {
+        if self.history_outside_overviews {
+            return ("近 7 天没有使用时长", "本机仍有记录，可在下方清除。");
+        }
         usage_empty_copy(self.enabled, self.has_records())
     }
 }
@@ -582,9 +630,7 @@ fn usage_app_icon(
 }
 
 impl ForceView {
-    /// Persist the tracking switch and reflect it immediately. The sampler is
-    /// synchronized by the model's tick from `usage.enabled`, so this only
-    /// writes the setting; a failure is shown inline through `usage.error`.
+    /// Apply the new sampling state only after the setting is saved.
     pub(crate) fn toggle_usage_tracking(&mut self, cx: &mut Context<Self>) {
         if !self.usage.supported {
             return;
@@ -601,7 +647,7 @@ impl ForceView {
         match result {
             Ok(()) => {
                 self.usage.enabled = enabled;
-                self.usage.error = None;
+                self.apply_usage_tracking();
                 cx.notify();
             }
             Err(_) => {
@@ -612,8 +658,7 @@ impl ForceView {
     }
 
     /// Ask once, then delete every usage segment while preserving the enabled
-    /// switch and idle threshold. The model owns the open sampler segment and
-    /// closes it on its next tick; only the stored history is cleared here.
+    /// switch and idle threshold.
     pub(crate) fn clear_usage_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.usage.has_records() {
             return;
@@ -634,30 +679,15 @@ impl ForceView {
             let choice = answer.await;
             let _ = cx.update(|_window, cx| {
                 let _ = this.update(cx, |this, cx| match choice {
-                    Ok(1) => {
-                        let result = match this.store.as_mut() {
-                            Some(store) => store.clear_usage_history(),
-                            None => {
-                                this.usage.error =
-                                    Some("本地数据尚未打开，请稍后重试。".to_owned());
-                                cx.notify();
-                                return;
-                            }
-                        };
-                        match result {
-                            Ok(()) => {
-                                this.usage.today = empty_overview();
-                                this.usage.week = empty_overview();
-                                this.usage.error = None;
-                                this.notify("使用记录已清除。", cx);
-                            }
-                            Err(_) => {
-                                this.usage.error =
-                                    Some("无法清除使用记录，请稍后重试。".to_owned());
-                                cx.notify();
-                            }
+                    Ok(1) => match this.clear_usage_data() {
+                        Ok(()) => {
+                            this.notify("使用记录已清除。", cx);
                         }
-                    }
+                        Err(_) => {
+                            this.usage.error = Some("无法清除使用记录，请稍后重试。".to_owned());
+                            cx.notify();
+                        }
+                    },
                     Ok(_) => {}
                     Err(_) => this.notify("无法确认清除，请重试。", cx),
                 });
@@ -707,14 +737,14 @@ impl ForceView {
             column = column.child(usage_empty_panel("usage-empty", title, description));
         } else {
             let data = state.selected_data();
-            column = column.child(self.usage_summary(overview, cx));
+            let apps = sorted_apps(overview);
+            column = column.child(self.usage_summary(overview, &apps, cx));
             if let Some(text) = usage_insights_text(&data.insights) {
                 column = column.child(self.usage_insights(&text));
             }
             if let Some(activity) = state.current_activity() {
                 column = column.child(self.usage_current(activity, cx));
             }
-            let apps = sorted_apps(overview);
             if !apps.is_empty() {
                 column = column.child(self.usage_apps_section(overview, &apps, data, cx));
             }
@@ -743,8 +773,10 @@ impl ForceView {
             ("当前平台暂不支持使用追踪。", MUTED)
         } else if enabled {
             ("正在追踪 · 记录只保存在本机", INK)
-        } else {
+        } else if self.usage.has_records() {
             ("追踪已暂停 · 恢复后继续累计", MUTED)
+        } else {
+            ("追踪已关闭 · 数据只保存在本机", MUTED)
         };
         div()
             .debug_selector(|| "usage-header".into())
@@ -855,7 +887,11 @@ impl ForceView {
             .child(
                 div().flex_1().min_w_0().child(
                     single_line(
-                        "未获得窗口标题权限：当前只记录应用，窗口/文档排行暂不可用。",
+                        if self.usage.enabled {
+                            "未授权读取窗口标题，仅记录应用，无法统计窗口和文档。"
+                        } else {
+                            "未授权读取窗口标题，开启追踪后将只记录应用。"
+                        },
                         13.,
                     )
                     .text_color(rgb(MUTED)),
@@ -1028,8 +1064,7 @@ impl ForceView {
             )
     }
 
-    fn usage_summary(&self, overview: &UsageOverview, cx: &App) -> Div {
-        let apps = sorted_apps(overview);
+    fn usage_summary(&self, overview: &UsageOverview, apps: &[&UsageAppTotal], cx: &App) -> Div {
         let top = apps.first().copied();
         let total_column = div()
             .debug_selector(|| "usage-summary-total".into())
@@ -1109,9 +1144,19 @@ impl ForceView {
             );
         if self.usage.window_titles {
             apps_column = apps_column.child(
-                single_line(format!("{} 个窗口", sorted_windows(overview).len()), 12.)
-                    .debug_selector(|| "usage-summary-window-count".into())
-                    .text_color(rgb(MUTED)),
+                single_line(
+                    format!(
+                        "{} 个窗口",
+                        overview
+                            .windows
+                            .iter()
+                            .filter(|row| row.seconds > 0)
+                            .count()
+                    ),
+                    12.,
+                )
+                .debug_selector(|| "usage-summary-window-count".into())
+                .text_color(rgb(MUTED)),
             );
         }
         div()
@@ -1128,13 +1173,82 @@ impl ForceView {
             .child(apps_column)
     }
 
+    fn ranking_heading(
+        &self,
+        ranking: Ranking,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> (Div, usize) {
+        let (title, id, previous, next, page) = match ranking {
+            Ranking::Apps => (
+                "时间花到了哪里",
+                "usage-apps-heading",
+                "usage-apps-prev",
+                "usage-apps-next",
+                self.usage.apps_page,
+            ),
+            Ranking::Windows => (
+                "打开了什么",
+                "usage-windows-heading",
+                "usage-windows-prev",
+                "usage-windows-next",
+                self.usage.windows_page,
+            ),
+        };
+        let mut heading = div()
+            .debug_selector(move || id.into())
+            .w_full()
+            .flex()
+            .items_center()
+            .child(section_heading(title));
+        let pages = count.div_ceil(RANKING_ROWS);
+        if pages <= 1 {
+            return (heading, 0);
+        }
+        let page = page.min(pages - 1);
+        let arrow = |id: &'static str, icon, tooltip: &'static str, target: usize| {
+            let disabled = target == page;
+            button(id)
+                .debug_selector(move || id.into())
+                .custom(quiet_variant(cx))
+                .size(px(30.))
+                .icon(control_icon(icon, if disabled { MUTED } else { INK }))
+                .tooltip(tooltip)
+                .unavailable(disabled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    match ranking {
+                        Ranking::Apps => this.usage.apps_page = target,
+                        Ranking::Windows => this.usage.windows_page = target,
+                    }
+                    cx.notify();
+                }))
+        };
+        heading = heading
+            .child(div().flex_1())
+            .child(arrow(
+                previous,
+                IconName::ChevronLeft,
+                "上一页",
+                page.saturating_sub(1),
+            ))
+            .child(control_label(format!("{} / {pages}", page + 1), MUTED))
+            .child(arrow(
+                next,
+                IconName::ChevronRight,
+                "下一页",
+                (page + 1).min(pages - 1),
+            ));
+        (heading, page * RANKING_ROWS)
+    }
+
     fn usage_apps_section(
         &self,
         overview: &UsageOverview,
         apps: &[&UsageAppTotal],
         data: &UsageRangeData,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Div {
+        let (heading, offset) = self.ranking_heading(Ranking::Apps, apps.len(), cx);
         let card = div()
             .debug_selector(|| "usage-apps-card".into())
             .w_full()
@@ -1146,70 +1260,73 @@ impl ForceView {
             .flex()
             .flex_col()
             .gap(px(ROW_GAP))
-            .children(apps.iter().copied().enumerate().map(|(index, app)| {
-                let meta = data
-                    .app_meta
-                    .get(&(app.app_id.clone(), app.app_name.clone()))
-                    .copied();
-                usage_app_row(&self.usage, index, app, overview.total_seconds, meta, cx)
-            }));
+            .children(
+                apps.iter()
+                    .copied()
+                    .enumerate()
+                    .skip(offset)
+                    .take(RANKING_ROWS)
+                    .map(|(index, app)| {
+                        let meta = data
+                            .app_meta
+                            .get(&(app.app_id.clone(), app.app_name.clone()))
+                            .copied();
+                        usage_app_row(&self.usage, index, app, overview.total_seconds, meta, cx)
+                    }),
+            );
         div()
             .debug_selector(|| "usage-apps".into())
             .w_full()
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(
-                div()
-                    .debug_selector(|| "usage-apps-heading".into())
-                    .child(section_heading("时间花到了哪里")),
-            )
+            .child(heading)
             .child(card)
     }
 
-    fn usage_windows_section(&self, overview: &UsageOverview, cx: &App) -> Div {
+    fn usage_windows_section(&self, overview: &UsageOverview, cx: &mut Context<Self>) -> Div {
         let windows = sorted_windows(overview);
-        let body: AnyElement =
-            if windows.is_empty() {
-                div()
-                    .debug_selector(|| "usage-windows-empty".into())
-                    .w_full()
-                    .py(px(6.))
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .text_color(rgb(MUTED))
-                    .child("还没有窗口标题记录。")
-                    .into_any_element()
-            } else {
-                div()
-                    .debug_selector(|| "usage-windows-card".into())
-                    .w_full()
-                    .rounded(px(14.))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
-                    .p(px(14.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(ROW_GAP))
-                    .children(
-                        windows.iter().copied().enumerate().map(|(index, window)| {
-                            usage_window_row(&self.usage, index, window, cx)
-                        }),
-                    )
-                    .into_any_element()
-            };
+        let (heading, offset) = self.ranking_heading(Ranking::Windows, windows.len(), cx);
+        let body: AnyElement = if windows.is_empty() {
+            div()
+                .debug_selector(|| "usage-windows-empty".into())
+                .w_full()
+                .py(px(6.))
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(rgb(MUTED))
+                .child("还没有窗口标题记录。")
+                .into_any_element()
+        } else {
+            div()
+                .debug_selector(|| "usage-windows-card".into())
+                .w_full()
+                .rounded(px(14.))
+                .border_1()
+                .border_color(rgb(LINE))
+                .bg(surface_gradient(0xffffff, 0xf7f8fb, 180.))
+                .p(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(ROW_GAP))
+                .children(
+                    windows
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .skip(offset)
+                        .take(RANKING_ROWS)
+                        .map(|(index, window)| usage_window_row(&self.usage, index, window, cx)),
+                )
+                .into_any_element()
+        };
         div()
             .debug_selector(|| "usage-windows".into())
             .w_full()
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(
-                div()
-                    .debug_selector(|| "usage-windows-heading".into())
-                    .child(section_heading("打开了什么")),
-            )
+            .child(heading)
             .child(body)
     }
 

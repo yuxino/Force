@@ -250,6 +250,11 @@ impl UsageTracker {
         }
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(crate) fn queue_sample(&self, sample: UsageSample) {
+        self.samples.push(sample);
+    }
+
     #[cfg(test)]
     fn queued_len(&self) -> usize {
         self.samples

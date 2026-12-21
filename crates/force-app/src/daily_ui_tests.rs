@@ -527,3 +527,88 @@ fn habit_week_pills_toggle_check_ins_without_duplicating_records(cx: &mut TestAp
         );
     });
 }
+
+#[gpui::test]
+fn prompt_prioritizes_upcoming_dates_and_remembers_display_before_dismissal(
+    cx: &mut TestAppContext,
+) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
+    let (ids, marker) = manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        let today = Local::now().date_naive();
+        let store = view.store.as_mut().unwrap();
+        let ids: Vec<_> = (-5..=1)
+            .map(|n| {
+                store
+                    .create_countdown("展览", today + chrono::Duration::days(n), "", view.now)
+                    .unwrap()
+                    .id
+            })
+            .collect();
+        view.refresh(cx);
+        view.hide_manager(window, cx);
+        view.maybe_show_daily_prompt(cx);
+        let marker = view.data_dir.join("daily_prompt.txt");
+        assert!(!marker.exists());
+        view.show_manager(window, cx);
+        (ids, marker)
+    });
+    settle(&mut manager);
+    assert!(marker.exists());
+    for (index, id) in ids.iter().enumerate() {
+        let selector = Box::leak(format!("daily-countdown-{id}").into_boxed_str());
+        assert_eq!(manager.cx.debug_bounds(selector).is_some(), index >= 3);
+    }
+    manager.click("daily-open-countdowns");
+    assert_eq!(manager.page(), Page::Countdown);
+    manager
+        .view
+        .read_with(&manager.cx, |view, _| assert!(!view.daily_prompt.visible));
+}
+
+#[gpui::test]
+fn mixed_prompt_has_visible_check_ins_and_direct_habit_analysis(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
+    let id = manager.view.update(&mut manager.cx, |view, cx| {
+        let store = view.store.as_mut().unwrap();
+        for offset in 0..5 {
+            store
+                .create_countdown(
+                    "展期",
+                    Local::now().date_naive() + Days::new(offset),
+                    "",
+                    view.now,
+                )
+                .unwrap();
+        }
+        store.create_life_habit("练字").unwrap();
+        let id = store.create_life_habit("速写").unwrap();
+        view.refresh(cx);
+        view.refresh_life(cx);
+        view.maybe_show_daily_prompt(cx);
+        id
+    });
+    settle(&mut manager);
+    let check = Box::leak(format!("daily-habit-check-{id}").into_boxed_str());
+    assert!(manager.bounds(check).bottom() <= manager.bounds("daily-prompt-fields").bottom());
+    manager.click("daily-prompt-habits");
+    let stats = Box::leak(format!("habit-analysis-{id}").into_boxed_str());
+    assert!(manager.bounds(stats).left() > manager.bounds("habit-day-1-6").right());
+    manager.click(stats);
+    assert_eq!(manager.page(), Page::Analysis);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert_eq!(
+            view.analysis.scope,
+            crate::analysis_model::AnalysisScope::Habits
+        );
+        assert_eq!(view.life.board.as_ref().unwrap().chart_item, Some(id));
+        assert!(
+            view.life
+                .board
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .all(|i| i.check_in_days().is_empty())
+        );
+    });
+}

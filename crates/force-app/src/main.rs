@@ -95,6 +95,8 @@ actions!(
         CreatePlanTab,
         CreateRecordTab,
         CreateMomentTab,
+        CreateSmartEntry,
+        FindRecords,
         ToggleCompact,
         PrimaryAction,
         FinishSegment,
@@ -251,6 +253,8 @@ fn main() -> anyhow::Result<()> {
             KeyBinding::new("secondary-2", CreatePlanTab, Some("Force")),
             KeyBinding::new("secondary-3", CreateRecordTab, Some("Force")),
             KeyBinding::new("secondary-4", CreateMomentTab, Some("Force")),
+            KeyBinding::new("secondary-5", CreateSmartEntry, Some("Force")),
+            KeyBinding::new("secondary-f", FindRecords, Some("Force")),
             KeyBinding::new("secondary-p", PrimaryAction, None),
             KeyBinding::new("secondary-shift-p", FinishSegment, None),
             KeyBinding::new("secondary-,", ShowSettings, None),
@@ -271,7 +275,11 @@ fn main() -> anyhow::Result<()> {
             Menu {
                 name: "计时".into(),
                 items: vec![
-                    MenuItem::action("新建…", NewTask),
+                    MenuItem::action("新任务", NewTask),
+                    MenuItem::action("安排日程…", CreatePlanTab),
+                    MenuItem::action("补记时间…", CreateRecordTab),
+                    MenuItem::action("随手记…", NewMoment),
+                    MenuItem::action("智能录入…", CreateSmartEntry),
                     MenuItem::separator(),
                     MenuItem::action("开始 / 暂停 / 继续", PrimaryAction),
                     MenuItem::action("结束本次计时", FinishSegment),
@@ -282,6 +290,7 @@ fn main() -> anyhow::Result<()> {
                 items: vec![
                     MenuItem::action("显示 / 隐藏主窗口", ToggleCompact),
                     MenuItem::action("计时记录", ShowRecords),
+                    MenuItem::action("搜索记录…", FindRecords),
                 ],
             },
         ]);
@@ -300,13 +309,21 @@ fn main() -> anyhow::Result<()> {
         });
         // Create the one model and every input inside the normal manager
         // window. The timer window only observes and dispatches to it.
+        let minimum = size(
+            px(platform::MANAGER_MIN_WIDTH),
+            px(platform::MANAGER_MIN_HEIGHT),
+        );
+        // Reproduce the smallest native viewport in signed development builds.
+        let initial = if cfg!(debug_assertions)
+            && std::env::var_os("FORCE_PREVIEW_MIN_SIZE").is_some_and(|v| v == "1")
+        {
+            minimum
+        } else {
+            size(px(platform::MANAGER_WIDTH), px(platform::MANAGER_HEIGHT))
+        };
         let manager = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(platform::MANAGER_WIDTH), px(platform::MANAGER_HEIGHT)),
-                    cx,
-                ))),
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, initial, cx))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Force".into()),
                     ..Default::default()
@@ -316,10 +333,7 @@ fn main() -> anyhow::Result<()> {
                 show: false,
                 is_resizable: true,
                 window_background: WindowBackgroundAppearance::Opaque,
-                window_min_size: Some(size(
-                    px(platform::MANAGER_MIN_WIDTH),
-                    px(platform::MANAGER_MIN_HEIGHT),
-                )),
+                window_min_size: Some(minimum),
                 app_id: Some("app.yuxino.force.manager".into()),
                 ..Default::default()
             },
@@ -381,26 +395,13 @@ fn main() -> anyhow::Result<()> {
                     })
                 });
                 cx.on_action(move |_: &SaveMoment, cx| {
-                    with_force(handle, cx, |this, window, cx| {
-                        if this.date_picker.read(cx).is_open()
-                            || this.time_picker.read(cx).is_open()
-                        {
-                            return;
-                        }
-                        if this.completion_editor.visible {
-                            this.save_completion_editor(window, cx);
-                        } else if this.record_editor.visible {
-                            this.save_record_editor(window, cx);
-                        } else if this.agenda.editor_visible {
-                            this.save_plan(window, cx);
-                        } else if this.life_editor_active() {
-                            this.save_life_item(window, cx);
-                        } else if this.page == model::Page::Focus && this.is_new_task_form() {
-                            this.start(window, cx);
-                        } else {
-                            this.save_moment(window, cx);
-                        }
-                    })
+                    with_force(handle, cx, ForceView::submit_visible_form);
+                });
+                cx.on_action(move |_: &FindRecords, cx| {
+                    with_force(handle, cx, ForceView::find_records);
+                });
+                cx.on_action(move |_: &CreateSmartEntry, cx| {
+                    with_force(handle, cx, ForceView::begin_smart_entry);
                 });
                 cx.on_action(move |_: &CreateTaskTab, cx| {
                     with_force(handle, cx, |this, window, cx| this.new_task(window, cx))
@@ -445,16 +446,25 @@ fn main() -> anyhow::Result<()> {
                 });
                 cx.on_action(move |_: &ShowRecords, cx| {
                     with_force(handle, cx, |this, window, cx| {
+                        if this.countdown_editor.visible {
+                            return;
+                        }
                         this.navigate(model::Page::Records, window, cx);
                     })
                 });
                 cx.on_action(move |_: &ShowSettings, cx| {
                     with_force(handle, cx, |this, window, cx| {
+                        if this.countdown_editor.visible {
+                            return;
+                        }
                         this.navigate(model::Page::Settings, window, cx);
                     })
                 });
                 cx.on_action(move |_: &CheckUpdates, cx| {
                     with_force(handle, cx, |this, window, cx| {
+                        if this.countdown_editor.visible {
+                            return;
+                        }
                         this.navigate(model::Page::Settings, window, cx);
                         this.check_for_updates(cx);
                     })

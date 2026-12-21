@@ -136,6 +136,10 @@ impl ForceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.countdown_editor.visible {
+            return;
+        }
+        self.dismiss_daily_prompt(window, cx);
         self.dismiss_smart_entry();
         // A new note must never silently resume editing an existing note.
         if self.moments.active && self.moments.is_editing() {

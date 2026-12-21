@@ -43,7 +43,7 @@ impl Default for AiConfig {
 }
 
 impl AiConfig {
-    fn is_ready(&self) -> bool {
+    pub(crate) fn is_ready(&self) -> bool {
         !self.endpoint.trim().is_empty()
             && !self.model.trim().is_empty()
             && !self.api_key.trim().is_empty()
@@ -180,6 +180,10 @@ impl SmartEntryState {
 
 impl ForceView {
     pub(crate) fn begin_smart_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.countdown_editor.visible || self.smart_entry.visible {
+            return;
+        }
+        self.dismiss_daily_prompt(window, cx);
         self.creation_menu_open = false;
         self.suspend_life_editor(window, cx);
         self.time_picker

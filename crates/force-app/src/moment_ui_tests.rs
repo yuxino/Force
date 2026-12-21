@@ -568,7 +568,11 @@ fn moment_ui_editor_fits_and_record_search_does_not_classify_point_notes(cx: &mu
                 ))
                 .is_none()
         );
+        // GPUI keeps earlier empty-state bounds. Measure the actual result position.
         let notes = manager.bounds("record-moments");
+        let filters = manager.bounds("record-class-filters");
+        assert!(notes.top() >= filters.bottom() - px(1.));
+        assert!(notes.top() <= filters.bottom() + px(1.));
         let parent = manager.bounds("manager-content");
         assert!(notes.left() >= parent.left());
         assert!(notes.right() <= parent.right());
@@ -642,7 +646,7 @@ fn moment_ui_storage_failure_preserves_valid_draft_and_rejects_all_save_paths(
 }
 
 #[gpui::test]
-fn moment_ui_records_empty_hints_share_one_rhythm(cx: &mut TestAppContext) {
+fn record_search_shows_one_empty_state_across_all_kinds(cx: &mut TestAppContext) {
     let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Records);
     let day = Local::now().date_naive().pred_opt().unwrap();
     manager.view.update_in(&mut manager.cx, |view, window, cx| {
@@ -668,9 +672,51 @@ fn moment_ui_records_empty_hints_share_one_rhythm(cx: &mut TestAppContext) {
         view.refresh(cx);
     });
     settle(&mut manager);
-    let daily = manager.bounds("record-daily-empty-search");
-    let moments = manager.bounds("record-moments-empty-search");
-    // Both hints use the shared 13px + py8 empty-state rhythm.
-    assert_eq!(daily.size.height, moments.size.height);
-    assert!(daily.size.height > px(16.));
+    assert!(manager.cx.debug_bounds("record-empty-state").is_some());
+    assert!(manager.cx.debug_bounds("record-moments").is_none());
+    assert!(manager.cx.debug_bounds("record-daily-entries").is_none());
+    manager.click("clear-empty-record-search");
+    assert!(manager.cx.debug_bounds("record-daily-entries").is_some());
+    assert!(manager.cx.debug_bounds("record-moments").is_some());
+}
+
+#[gpui::test]
+fn month_note_keeps_room_for_time_and_content_on_the_icon_rail(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Agenda);
+    let day = Local::now().date_naive();
+    seed_moment(&mut manager, day, "纸雕打样");
+    settle(&mut manager);
+    let title = manager.bounds(Box::leak(
+        format!("agenda-month-title-{day}-0").into_boxed_str(),
+    ));
+    let row = manager.bounds(Box::leak(
+        format!("agenda-month-item-{day}-0").into_boxed_str(),
+    ));
+    assert_inside(title, row);
+    assert!(title.size.width >= px(68.), "{title:?}");
+}
+
+#[gpui::test]
+fn record_date_picker_navigates_only_on_confirmation(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 780., 620., Page::Records);
+    let today = Local::now().date_naive();
+    manager.click("record-date-label");
+    manager.cx.simulate_keystrokes("left escape");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert!(!view.date_picker.read(cx).is_open());
+        assert_eq!(view.record_date, today);
+    });
+    manager.click("record-date-label");
+    manager.cx.simulate_keystrokes("up enter");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert!(!view.date_picker.read(cx).is_open());
+        assert_eq!(view.record_date, today - chrono::Days::new(7));
+    });
+    manager.click("record-date-label");
+    manager.click("date-picker-today");
+    manager
+        .view
+        .read_with(&manager.cx, |view, _| assert_eq!(view.record_date, today));
 }

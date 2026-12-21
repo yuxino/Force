@@ -175,7 +175,7 @@ impl ForceView {
                     .child(self.life_add_button(cx).flex_shrink_0()),
             )
             .when(check_in_count > 1, |panel| {
-                panel.child(habits_overview(board, Local::now().date_naive()))
+                panel.child(habits_overview(board, id, Local::now().date_naive(), cx))
             })
             .when(!any_visible, |panel| {
                 panel.child(crate::view::empty_hint("在「显示」中选择要看的内容。"))
@@ -764,7 +764,12 @@ impl ForceView {
     }
 }
 
-fn habits_overview(board: &LifeBoard, today: NaiveDate) -> Div {
+fn habits_overview(
+    board: &LifeBoard,
+    selected: i64,
+    today: NaiveDate,
+    cx: &mut Context<ForceView>,
+) -> Div {
     let habits: Vec<&LifeItem> = board
         .items
         .iter()
@@ -797,23 +802,32 @@ fn habits_overview(board: &LifeBoard, today: NaiveDate) -> Div {
                         .flex_shrink_0()
                         .child(section_heading("全部习惯").text_size(px(14.))),
                 )
-                .child(div().flex_1())
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .children(days.iter().map(|day| {
-                            div()
-                                .w(px(26.))
-                                .flex_shrink_0()
-                                .text_center()
-                                .text_size(px(10.))
-                                .line_height(px(16.))
-                                .text_color(rgb(MUTED))
-                                .child(day.format("%-m/%-d").to_string())
-                        })),
-                ),
+                        .flex_1()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child("点击名称查看明细"),
+                )
+                .child(div().flex().items_center().gap(px(8.)).children(
+                    days.iter().enumerate().map(|(offset, day)| {
+                        let current = *day == today;
+                        div()
+                            .debug_selector(move || format!("life-overview-date-{offset}"))
+                            .w(px(32.))
+                            .flex_shrink_0()
+                            .text_center()
+                            .whitespace_nowrap()
+                            .text_size(px(11.))
+                            .line_height(px(16.))
+                            .text_color(rgb(if current { INK } else { MUTED }))
+                            .child(if current {
+                                "今天".to_owned()
+                            } else {
+                                day.format("%-m/%-d").to_string()
+                            })
+                    }),
+                )),
         )
         .children(habits.iter().map(|item| {
             let id = item.id;
@@ -824,36 +838,70 @@ fn habits_overview(board: &LifeBoard, today: NaiveDate) -> Div {
                 .items_center()
                 .gap(px(12.))
                 .child(
-                    div()
+                    button(("life-overview-select", id as u64))
+                        .debug_selector(move || format!("life-overview-select-{id}"))
+                        .custom(quiet_variant(cx))
+                        .tooltip(item.title.clone())
                         .w(px(170.))
+                        .h(px(28.))
+                        .px_0()
                         .flex_shrink_0()
-                        .child(single_line(item.title.clone(), 14.).text_color(rgb(INK))),
+                        .justify_start()
+                        .child(
+                            single_line(item.title.clone(), 14.)
+                                .w(px(145.))
+                                .when(id == selected, |label| {
+                                    label.font_weight(FontWeight::SEMIBOLD)
+                                })
+                                .text_color(rgb(INK)),
+                        )
+                        .child(
+                            control_icon(
+                                if id == selected {
+                                    IconName::Check
+                                } else {
+                                    IconName::ChevronRight
+                                },
+                                MUTED,
+                            )
+                            .size(px(12.)),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if id != selected {
+                                this.select_life_chart_item(id, cx);
+                            }
+                        })),
                 )
                 .child(div().flex_1().min_w_0().child(
                     single_line(habit_summary_label(item, today), 12.).text_color(rgb(MUTED)),
                 ))
-                .child(div().flex().items_center().gap(px(5.)).children(
-                    days.iter().enumerate().map(|(offset, day)| {
-                        let done = item.check_in_days().iter().any(|entry| entry.day == *day);
-                        let is_today = *day == today;
-                        div()
-                            .debug_selector(move || format!("life-overview-day-{id}-{offset}"))
-                            .size(px(26.))
-                            .flex_shrink_0()
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(if is_today && !done {
-                                rgb(CONTROL_LINE)
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .bg(if done {
-                                surface_gradient(HABIT_DONE_TOP, HABIT_DONE_BOTTOM, 180.)
-                            } else {
-                                surface_gradient(0xf3f4f7, 0xebedf2, 180.)
-                            })
-                    }),
-                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(px(3.))
+                        .gap(px(14.))
+                        .children(days.iter().enumerate().map(|(offset, day)| {
+                            let done = item.check_in_days().iter().any(|entry| entry.day == *day);
+                            let is_today = *day == today;
+                            div()
+                                .debug_selector(move || format!("life-overview-day-{id}-{offset}"))
+                                .size(px(26.))
+                                .flex_shrink_0()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(if is_today && !done {
+                                    rgb(CONTROL_LINE)
+                                } else {
+                                    rgba(0x00000000)
+                                })
+                                .bg(if done {
+                                    surface_gradient(HABIT_DONE_TOP, HABIT_DONE_BOTTOM, 180.)
+                                } else {
+                                    surface_gradient(0xf3f4f7, 0xebedf2, 180.)
+                                })
+                        })),
+                )
         }))
 }
 

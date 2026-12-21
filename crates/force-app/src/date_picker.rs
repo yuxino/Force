@@ -1,4 +1,4 @@
-//! A compact local-draft calendar. The target input changes only on selection.
+//! A shared calendar for form drafts and record navigation. Only confirmation changes the target.
 use chrono::{Datelike, Days, Local, Months, NaiveDate};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -17,9 +17,16 @@ use crate::{
 
 actions!(date_picker, [NextField, PreviousField]);
 
+enum Target {
+    Input(Entity<InputState>, String),
+    Records,
+}
+
+pub(crate) struct RecordDateSelected(pub(crate) NaiveDate);
+impl EventEmitter<RecordDateSelected> for DatePicker {}
+
 pub(crate) struct DatePicker {
-    target: Option<Entity<InputState>>,
-    original: String,
+    target: Option<Target>,
     title: &'static str,
     selected: NaiveDate,
     month: NaiveDate,
@@ -37,7 +44,6 @@ impl DatePicker {
         let today = Local::now().date_naive();
         Self {
             target: None,
-            original: String::new(),
             title: "日期",
             selected: today,
             month: month_start(today),
@@ -56,15 +62,44 @@ impl DatePicker {
         cx: &mut Context<Self>,
     ) {
         let today = Local::now().date_naive();
-        self.original = input.read(cx).value().to_string();
-        let parsed = parse_date(&self.original).unwrap_or(today);
+        let original = input.read(cx).value().to_string();
+        let parsed = parse_date(&original).unwrap_or(today);
         let selected = if allow_future {
             parsed
         } else {
             parsed.min(today)
         };
         self.return_focus = Some(input.focus_handle(cx));
-        self.target = Some(input);
+        self.target = Some(Target::Input(input, original));
+        self.open(selected, title, allow_future, window, cx);
+    }
+
+    pub(crate) fn open_records(
+        &mut self,
+        day: NaiveDate,
+        focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.return_focus = Some(focus);
+        self.target = Some(Target::Records);
+        self.open(
+            day.min(Local::now().date_naive()),
+            "查看记录",
+            false,
+            window,
+            cx,
+        );
+    }
+
+    fn open(
+        &mut self,
+        selected: NaiveDate,
+        title: &'static str,
+        allow_future: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.title = title;
         self.selected = selected;
         self.month = month_start(selected);
@@ -91,13 +126,16 @@ impl DatePicker {
         if !self.allow_future && date > today {
             return;
         }
-        let Some(target) = self.target.clone() else {
-            return;
-        };
-        // A changed/hidden parent draft must never receive an old picker result.
-        if target.read(cx).value().as_ref() == self.original {
-            let value = date.format("%Y-%m-%d").to_string();
-            target.update(cx, |input, cx| input.set_value(value, window, cx));
+        match self.target.take() {
+            Some(Target::Records) => cx.emit(RecordDateSelected(date)),
+            Some(Target::Input(target, original)) => {
+                // A changed parent draft must never receive an old picker result.
+                if target.read(cx).value().as_ref() == original {
+                    let value = date.format("%Y-%m-%d").to_string();
+                    target.update(cx, |input, cx| input.set_value(value, window, cx));
+                }
+            }
+            None => return,
         }
         self.dismiss(window, cx);
     }

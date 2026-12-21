@@ -4,6 +4,7 @@ use gpui::{prelude::*, *};
 use gpui_component::{
     Icon, IconName,
     button::{Button, ButtonCustomVariant, ButtonVariants},
+    tooltip::Tooltip,
 };
 
 use crate::{
@@ -77,6 +78,19 @@ impl ForceView {
             .child(control_label(label, if selected { INK } else { MUTED }))
     }
 
+    pub(crate) fn show_analysis_scope(
+        &mut self,
+        scope: AnalysisScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.suspend_life_editor(window, cx);
+        self.analysis.scope = scope;
+        self.analysis.expanded_day = None;
+        self.panel_scroll[3].set_offset(Point::default());
+        cx.notify();
+    }
+
     pub(crate) fn analysis_scope_picker(&self, cx: &mut Context<Self>) -> Div {
         Self::analysis_segmented().children(
             [
@@ -88,11 +102,7 @@ impl ForceView {
                 let selected = self.analysis.scope == scope;
                 Self::analysis_segment_button(id, title.into(), selected, cx).on_click(cx.listener(
                     move |this, _, window, cx| {
-                        this.suspend_life_editor(window, cx);
-                        this.analysis.scope = scope;
-                        this.analysis.expanded_day = None;
-                        this.panel_scroll[3].set_offset(point(px(0.), px(0.)));
-                        cx.notify();
+                        this.show_analysis_scope(scope, window, cx);
                     },
                 ))
             }),
@@ -233,7 +243,14 @@ impl ForceView {
                 ]
                 .into_iter()
                 .map(|(id, title, seconds)| {
+                    let hint = match id {
+                        "analysis-total-focus" => "同一时段只计算一次专注，暂停和休息不计入。",
+                        "analysis-average-focus" => "专注总时长除以所选天数，包含没有计时的日子。",
+                        _ => "按记录累加投入，并行任务分别计算。",
+                    };
                     div()
+                        .id(id)
+                        .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
                         .debug_selector(move || id.into())
                         .w(px(column_width))
                         .flex_shrink_0()
@@ -245,7 +262,11 @@ impl ForceView {
                             div()
                                 .font(timer_font(cx))
                                 .text_size(px(24.))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(if id == "analysis-total-focus" {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
                                 .line_height(relative(1.2))
                                 .child(compact_time(seconds)),
                         )

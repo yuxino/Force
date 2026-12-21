@@ -284,7 +284,7 @@ impl ForceView {
             }
             CalendarScale::Month => (
                 self.agenda.month.format("%Y年%-m月").to_string(),
-                String::new(),
+                "拖动多选".to_owned(),
             ),
             CalendarScale::Year => {
                 let subtitle = if self.calendar.year_total_seconds > 0 {
@@ -320,7 +320,7 @@ impl ForceView {
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .items_baseline()
+                    .items_center()
                     .gap(px(10.))
                     .child(
                         div()
@@ -333,11 +333,11 @@ impl ForceView {
                     )
                     .when(!subtitle.is_empty(), |row| {
                         row.child(
-                            div()
+                            crate::label::single_line(subtitle, 12.)
+                                .debug_selector(|| "calendar-subtitle".into())
+                                .flex_1()
                                 .min_w_0()
-                                .text_size(px(13.))
-                                .text_color(rgb(MUTED))
-                                .child(subtitle),
+                                .text_color(rgb(MUTED)),
                         )
                     }),
             )
@@ -513,7 +513,7 @@ impl ForceView {
             });
         }
         let wide = crate::view::shell_main_width(window) >= 780.;
-        let content_width = (crate::view::shell_main_width(window).min(1200.) - 56.).max(400.);
+        let content_width = crate::view::shell_content_width(window);
         let timeline_width = if wide {
             (content_width - DAY_SIDEBAR_WIDTH - 24.).max(320.)
         } else {
@@ -530,9 +530,9 @@ impl ForceView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .max_w(px(1200.))
+            .max_w(px(crate::view::CONTENT_MAX_WIDTH))
             .mx_auto()
-            .px(px(28.))
+            .px(px(crate::view::shell_gutter(window)))
             .py(px(20.))
             .flex()
             .flex_col()
@@ -958,7 +958,7 @@ impl ForceView {
         let step = self.calendar.step;
         let slots_per_hour = step.slots_per_hour();
         let slot_height = WEEK_HOUR_HEIGHT / slots_per_hour as f32;
-        let content_width = (crate::view::shell_main_width(window).min(1360.) - 48.).max(640.);
+        let content_width = crate::view::shell_content_width(window);
         let col_width = ((content_width - TIME_GUTTER - 4.) / 7.).max(72.);
         let now_local = Local.timestamp_opt(self.now, 0).single();
         let current_minute =
@@ -974,9 +974,9 @@ impl ForceView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .max_w(px(1360.))
+            .max_w(px(crate::view::CONTENT_MAX_WIDTH))
             .mx_auto()
-            .px(px(24.))
+            .px(px(crate::view::shell_gutter(window)))
             .py(px(20.))
             .flex()
             .flex_col()
@@ -1444,9 +1444,9 @@ impl ForceView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .max_w(px(1200.))
+            .max_w(px(crate::view::CONTENT_MAX_WIDTH))
             .mx_auto()
-            .px(px(28.))
+            .px(px(crate::view::shell_gutter(window)))
             .pt(px(18.))
             .pb(px(14.))
             .flex()
