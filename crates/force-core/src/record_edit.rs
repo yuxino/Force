@@ -174,33 +174,44 @@ impl Store {
         intervals: &[RecordIntervalEdit],
         now: i64,
     ) -> Result<Session> {
-        let (start, end) = validate_intervals(intervals, now, None)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let tag = task::available_tag(&transaction, tag_id)?;
-        let title = record_title(title, &tag.name)?;
-        let task = task::insert_task(&transaction, title, tag_id, start)?;
-        transaction.execute(
-            "UPDATE tasks SET completed_at=?1 WHERE id=?2",
-            params![end, task.id],
-        )?;
-        transaction.execute(
+        let saved =
+            create_completed_record_in_transaction(&transaction, title, tag_id, intervals, now)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+}
+
+pub(super) fn create_completed_record_in_transaction(
+    transaction: &Transaction<'_>,
+    title: &str,
+    tag_id: i64,
+    intervals: &[RecordIntervalEdit],
+    now: i64,
+) -> Result<Session> {
+    let (start, end) = validate_intervals(intervals, now, None)?;
+    let tag = task::available_tag(transaction, tag_id)?;
+    let title = record_title(title, &tag.name)?;
+    let task = task::insert_task(transaction, title, tag_id, start)?;
+    transaction.execute(
+        "UPDATE tasks SET completed_at=?1 WHERE id=?2",
+        params![end, task.id],
+    )?;
+    transaction.execute(
             "INSERT INTO sessions (task_id,title,tag_id,tag_name,tag_kind,tag_class,tag_color,started_at,finished_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![task.id,title,tag.id,tag.name,tag.kind.as_str(),tag.class.as_str(),tag.color,start,end],
         )?;
-        let id = transaction.last_insert_rowid();
-        for interval in intervals {
-            transaction.execute(
-                "INSERT INTO intervals (session_id,started_at,ended_at) VALUES (?1,?2,?3)",
-                params![id, interval.start, interval.end],
-            )?;
-        }
-        let saved = load_session(&transaction, id)?;
-        transaction.commit()?;
-        Ok(saved)
+    let id = transaction.last_insert_rowid();
+    for interval in intervals {
+        transaction.execute(
+            "INSERT INTO intervals (session_id,started_at,ended_at) VALUES (?1,?2,?3)",
+            params![id, interval.start, interval.end],
+        )?;
     }
+    load_session(transaction, id)
 }
 
 fn record_title<'a>(title: &'a str, tag_name: &'a str) -> Result<&'a str> {

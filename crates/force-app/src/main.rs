@@ -37,6 +37,7 @@ mod record_editor_view;
 mod records_view;
 mod settings_view;
 mod smart_entry;
+mod smart_entry_errors;
 mod smart_entry_view;
 mod tag_picker;
 mod time_picker;

@@ -154,11 +154,10 @@ impl Store {
 
     /// Creates the task and its first arrangement atomically, without timing it.
     pub fn create_plan(&mut self, draft: &PlanDraft, now: i64) -> Result<PlanEntry> {
-        let (title, note) = validate_draft(draft)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let plan = create_plan_in_transaction(&transaction, draft, now, title, note)?;
+        let plan = create_plan_entry_in_transaction(&transaction, draft, now)?;
         transaction.commit()?;
         Ok(plan)
     }
@@ -413,6 +412,15 @@ impl Store {
         transaction.commit()?;
         Ok(tasks)
     }
+}
+
+pub(super) fn create_plan_entry_in_transaction(
+    transaction: &Transaction<'_>,
+    draft: &PlanDraft,
+    now: i64,
+) -> Result<PlanEntry> {
+    let (title, note) = validate_draft(draft)?;
+    create_plan_in_transaction(transaction, draft, now, title, note)
 }
 
 fn create_plan_in_transaction(

@@ -49,17 +49,10 @@ pub(super) fn migrate_v6(connection: &mut Connection) -> Result<()> {
 
 impl Store {
     pub fn create_moment(&mut self, content: &str, occurred_at: i64, now: i64) -> Result<Moment> {
-        let content = valid_moment_content(content)?;
-        valid_moment_timestamp(occurred_at)?;
-        valid_moment_timestamp(now)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "INSERT INTO moments (content, occurred_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-            params![content, occurred_at, now],
-        )?;
-        let moment = load_moment(&transaction, transaction.last_insert_rowid())?;
+        let moment = create_moment_in_transaction(&transaction, content, occurred_at, now)?;
         transaction.commit()?;
         Ok(moment)
     }
@@ -113,6 +106,22 @@ impl Store {
             .map(|row| validate_stored_moment(row?))
             .collect()
     }
+}
+
+pub(super) fn create_moment_in_transaction(
+    transaction: &Transaction<'_>,
+    content: &str,
+    occurred_at: i64,
+    now: i64,
+) -> Result<Moment> {
+    let content = valid_moment_content(content)?;
+    valid_moment_timestamp(occurred_at)?;
+    valid_moment_timestamp(now)?;
+    transaction.execute(
+        "INSERT INTO moments (content, occurred_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+        params![content, occurred_at, now],
+    )?;
+    load_moment(transaction, transaction.last_insert_rowid())
 }
 
 fn valid_moment_content(value: &str) -> Result<&str> {

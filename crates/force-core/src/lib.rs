@@ -21,6 +21,7 @@ mod classification;
 mod completed_task_edit;
 mod countdown;
 mod daily;
+mod entry_batch;
 mod life;
 mod moment;
 mod record_edit;
@@ -32,6 +33,7 @@ pub use classification::ClassColors;
 pub use completed_task_edit::CompletedTaskEditSnapshot;
 pub use countdown::Countdown;
 pub use daily::DailyEntry;
+pub use entry_batch::EntryDraft;
 pub use life::{
     CheckInDay, CheckInSummary, LifeBoard, LifeItem, LifeKind, LifeModule, LifeOccurrence, LifeSpan,
 };

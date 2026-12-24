@@ -5,7 +5,7 @@
 ## 入口与流程
 
 1. `新建 → 智能录入`（`creation-menu-ai`）打开居中 sheet。打开和输入时不联网。
-2. 用户在设置页 `AI 录入` 分组填写并保存接口地址、模型和 API Key。默认地址/模型为 DeepSeek：`https://api.deepseek.com` / `deepseek-chat`；任何兼容 OpenAI Chat Completions 的服务都可改地址和模型。
+2. 用户在设置页 `AI 录入` 分组填写并保存接口地址、模型和 API Key。默认地址/模型为 DeepSeek：`https://api.deepseek.com` / `deepseek-flash`；任何兼容 OpenAI Chat Completions 的服务都可改地址和模型。
 3. 用户输入一段自然语言（最多 4000 字）并**主动点击“解析”**。此时才向配置的接口发送：
    - 用户当前输入的文字；
    - 当前本地日期、时间、时区和星期；
@@ -40,3 +40,5 @@
 - 智能录入 sheet、设置 AI 分组：`crates/force-app/src/smart_entry_view.rs`、`crates/force-app/src/settings_view.rs`
 - 菜单入口、状态与生命周期：`crates/force-app/src/creation.rs`、`crates/force-app/src/model.rs`、`crates/force-app/src/view.rs`、`crates/force-app/src/main.rs`
 - 回归测试：`smart_entry::tests`、`crates/force-app/src/smart_entry_ui_tests.rs`
+
+确认写入的全部所选条目使用单一数据库事务。任何条目校验或数据库写入失败时，整批回滚，已存在的数据保持不变；修正后重试不会重复创建前面的条目。

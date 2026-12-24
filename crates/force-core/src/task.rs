@@ -62,11 +62,10 @@ impl Store {
     }
 
     pub fn create_task(&mut self, title: &str, tag_id: i64, now: i64) -> Result<Task> {
-        let title = valid_text(title, 200, "Enter a task title of 1–200 characters")?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let task = insert_task(&transaction, title, tag_id, now)?;
+        let task = create_task_in_transaction(&transaction, title, tag_id, now)?;
         transaction.commit()?;
         Ok(task)
     }
@@ -335,6 +334,16 @@ fn validate_task_target(target: Option<i64>) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) fn create_task_in_transaction(
+    transaction: &Transaction<'_>,
+    title: &str,
+    tag_id: i64,
+    now: i64,
+) -> Result<Task> {
+    let title = valid_text(title, 200, "Enter a task title of 1–200 characters")?;
+    insert_task(transaction, title, tag_id, now)
 }
 
 pub(super) fn insert_task(

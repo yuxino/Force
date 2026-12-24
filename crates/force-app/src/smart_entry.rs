@@ -11,17 +11,20 @@ use std::{
 };
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Weekday};
-use force_core::{PlanDraft, RecordIntervalEdit, Store, Tag, TagKind};
+use force_core::{EntryDraft, PlanDraft, RecordIntervalEdit, Store, Tag, TagKind};
 use gpui::{prelude::*, *};
 use gpui_component::input::InputState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{ForceView, Page};
+use crate::{
+    model::{ForceView, Page},
+    smart_entry_errors::describe_service_error,
+};
 
 const CONFIG_FILE: &str = "ai.json";
 const DEFAULT_ENDPOINT: &str = "https://api.deepseek.com";
-const DEFAULT_MODEL: &str = "deepseek-chat";
+const DEFAULT_MODEL: &str = "deepseek-flash";
 const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
 const MAX_ITEMS: usize = 20;
 
@@ -132,12 +135,12 @@ impl SmartEntryState {
         let endpoint_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(config.endpoint.clone())
-                .placeholder("https://api.deepseek.com")
+                .placeholder(DEFAULT_ENDPOINT)
         });
         let model_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(config.model.clone())
-                .placeholder("deepseek-chat")
+                .placeholder(DEFAULT_MODEL)
         });
         let api_key_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -537,6 +540,30 @@ fn build_system_prompt(now: i64, tags: &[Tag]) -> String {
     )
 }
 
+fn chat_payload(config: &AiConfig, url: &str, system: &str, user: &str) -> Value {
+    let mut payload = serde_json::json!({
+        "model": config.model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": 0,
+        "stream": false,
+    });
+    // DeepSeek Flash defaults to thinking mode; quick, bounded JSON extraction
+    // needs no extended reasoning. Never send vendor-specific fields to other gateways.
+    if config.model == DEFAULT_MODEL
+        && reqwest::Url::parse(url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .as_deref()
+            == Some("api.deepseek.com")
+    {
+        payload["thinking"] = serde_json::json!({"type": "disabled"});
+    }
+    payload
+}
+
 fn fetch_smart_content(config: &AiConfig, system: &str, user: &str) -> Result<String, String> {
     let url = completions_url(&config.endpoint)?;
     let client = reqwest::blocking::Client::builder()
@@ -546,15 +573,7 @@ fn fetch_smart_content(config: &AiConfig, system: &str, user: &str) -> Result<St
         .user_agent(concat!("Force/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| "无法初始化网络请求。".to_owned())?;
-    let payload = serde_json::json!({
-        "model": config.model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        "temperature": 0,
-        "stream": false,
-    });
+    let payload = chat_payload(config, &url, system, user);
     let body = serde_json::to_vec(&payload).map_err(|_| "无法构造 AI 请求。".to_owned())?;
     let response = client
         .post(url)
@@ -573,12 +592,7 @@ fn fetch_smart_content(config: &AiConfig, system: &str, user: &str) -> Result<St
         return Err("AI 响应过大，已停止处理。".to_owned());
     }
     if !status.is_success() {
-        let detail = error_detail(&bytes);
-        return Err(if detail.is_empty() {
-            format!("AI 服务返回错误（{}）。", status.as_u16())
-        } else {
-            format!("AI 服务返回错误（{}）：{detail}", status.as_u16())
-        });
+        return Err(service_error_message(status.as_u16(), &bytes));
     }
     extract_chat_content(&bytes)
 }
@@ -595,18 +609,12 @@ fn request_error(error: reqwest::Error) -> String {
     }
 }
 
-fn error_detail(bytes: &[u8]) -> String {
-    let value: Value = match serde_json::from_slice(bytes) {
-        Ok(value) => value,
-        Err(_) => return String::new(),
-    };
-    let message = value
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .or_else(|| value.get("message").and_then(Value::as_str))
-        .unwrap_or_default();
-    let compact = message.split_whitespace().collect::<Vec<_>>().join(" ");
-    compact.chars().take(180).collect()
+/// Error bodies are provider-controlled and may echo credentials or the user's input.
+fn service_error_message(status: u16, bytes: &[u8]) -> String {
+    let value: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
+    let code = value.pointer("/error/code").and_then(Value::as_str);
+    let kind = value.pointer("/error/type").and_then(Value::as_str);
+    describe_service_error(status, code, kind)
 }
 
 fn extract_chat_content(bytes: &[u8]) -> Result<String, String> {
@@ -836,66 +844,69 @@ fn save_smart_drafts(
     drafts: &[SmartDraft],
     now: i64,
 ) -> Result<usize, force_core::Error> {
-    let mut saved = 0;
-    for draft in drafts.iter().filter(|draft| draft.selected) {
-        match draft.kind {
-            SmartDraftKind::Record => {
-                let start = local_timestamp(draft.date, draft.start_minute)
-                    .ok_or(force_core::Error::Validation("无效的开始时间"))?;
-                let end = local_timestamp(draft.date, draft.end_minute)
-                    .ok_or(force_core::Error::Validation("无效的结束时间"))?;
-                store.create_completed_record(
-                    &draft.title,
-                    draft.tag_id,
-                    &[RecordIntervalEdit { start, end }],
-                    now,
-                )?;
-            }
-            SmartDraftKind::Plan => {
-                store.create_plan(
-                    &PlanDraft {
-                        task_id: None,
+    let entries = drafts
+        .iter()
+        .filter(|draft| draft.selected)
+        .map(|draft| {
+            let entry = match draft.kind {
+                SmartDraftKind::Record => {
+                    let start = local_timestamp(draft.date, draft.start_minute)
+                        .ok_or(force_core::Error::Validation("无效的开始时间"))?;
+                    let end = local_timestamp(draft.date, draft.end_minute)
+                        .ok_or(force_core::Error::Validation("无效的结束时间"))?;
+                    EntryDraft::Record {
                         title: draft.title.clone(),
                         tag_id: draft.tag_id,
-                        day: draft.date,
-                        start_minute: draft.start_minute,
-                        end_minute: draft.end_minute,
-                        note: draft.note.clone(),
-                    },
-                    now,
-                )?;
-            }
-            SmartDraftKind::Task => {
-                store.create_task(&draft.title, draft.tag_id, now)?;
-            }
-            SmartDraftKind::Moment => {
-                let at = local_timestamp(draft.date, draft.start_minute)
-                    .ok_or(force_core::Error::Validation("无效的时刻"))?;
-                store.create_moment(&draft.title, at, now)?;
-            }
-        }
-        saved += 1;
-    }
-    Ok(saved)
+                        intervals: vec![RecordIntervalEdit { start, end }],
+                    }
+                }
+                SmartDraftKind::Plan => EntryDraft::Plan(PlanDraft {
+                    task_id: None,
+                    title: draft.title.clone(),
+                    tag_id: draft.tag_id,
+                    day: draft.date,
+                    start_minute: draft.start_minute,
+                    end_minute: draft.end_minute,
+                    note: draft.note.clone(),
+                }),
+                SmartDraftKind::Task => EntryDraft::Task {
+                    title: draft.title.clone(),
+                    tag_id: draft.tag_id,
+                },
+                SmartDraftKind::Moment => {
+                    let at = local_timestamp(draft.date, draft.start_minute)
+                        .ok_or(force_core::Error::Validation("无效的时刻"))?;
+                    EntryDraft::Moment {
+                        content: draft.title.clone(),
+                        occurred_at: at,
+                    }
+                }
+            };
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>, force_core::Error>>()?;
+    store.create_entries(&entries, now)
 }
 
 fn describe_write_error(error: &force_core::Error) -> String {
     match error {
-        force_core::Error::Validation(_) => "写入失败：内容不符合要求，请检查后重试。".to_owned(),
-        force_core::Error::ArchivedTag => "写入失败：原活动已不可用，请重新解析。".to_owned(),
-        force_core::Error::NotFound | force_core::Error::InvalidTransition => {
-            "写入失败：数据已变化，请重新解析。".to_owned()
+        force_core::Error::Validation(_) => {
+            "未写入任何条目：内容不符合要求，请检查后重试。".to_owned()
         }
-        _ => "写入失败，已有数据未受影响。".to_owned(),
+        force_core::Error::ArchivedTag => "未写入任何条目：原活动已不可用，请重新解析。".to_owned(),
+        force_core::Error::NotFound | force_core::Error::InvalidTransition => {
+            "未写入任何条目：数据已变化，请重新解析。".to_owned()
+        }
+        _ => "本次未写入任何条目，已有数据未受影响。".to_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        AiConfig, SmartDraft, SmartDraftKind, build_system_prompt, completions_url,
+        AiConfig, SmartDraft, SmartDraftKind, build_system_prompt, chat_payload, completions_url,
         extract_chat_content, fetch_smart_content, load_ai_config, parse_ai_items, save_ai_config,
-        save_smart_drafts,
+        save_smart_drafts, service_error_message,
     };
     use chrono::{Local, NaiveDate, TimeZone};
     use force_core::{Store, TagKind};
@@ -953,6 +964,52 @@ mod tests {
     }
 
     #[test]
+    fn fresh_default_uses_current_deepseek_model_without_overwriting_saved_models() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(load_ai_config(directory.path()).model, "deepseek-flash");
+        let config = AiConfig {
+            endpoint: "https://api.deepseek.com".into(),
+            model: "deepseek-chat".into(),
+            api_key: "test-secret".into(),
+        };
+        save_ai_config(directory.path(), &config).unwrap();
+        assert_eq!(load_ai_config(directory.path()), config);
+    }
+
+    #[test]
+    fn thinking_mode_override_is_scoped_to_the_official_flash_endpoint() {
+        let config = AiConfig::default();
+        let official = chat_payload(&config, "https://api.deepseek.com/chat/completions", "", "");
+        assert_eq!(official["thinking"]["type"], "disabled");
+        let gateway = chat_payload(
+            &config,
+            "https://api.example.com/v1/chat/completions",
+            "",
+            "",
+        );
+        assert!(gateway.get("thinking").is_none());
+        let custom = AiConfig {
+            model: "deepseek-v4-pro".into(),
+            ..config
+        };
+        let pro = chat_payload(&custom, "https://api.deepseek.com/chat/completions", "", "");
+        assert!(pro.get("thinking").is_none());
+    }
+
+    #[test]
+    fn provider_error_body_is_not_exposed_and_quota_is_distinguished() {
+        let quota =
+            br#"{"error":{"type":"insufficient_quota","message":"private input; sk-TEST-SECRET"}}"#;
+        let message = service_error_message(429, quota);
+        assert!(message.contains("额度"));
+        assert!(!message.contains("private input"));
+        assert!(!message.contains("sk-TEST-SECRET"));
+        let rate = br#"{"error":{"code":"rate_limit_exceeded","message":"private input"}}"#;
+        assert!(service_error_message(429, rate).contains("频率"));
+        assert!(service_error_message(502, b"<html>secret</html>").contains("502"));
+    }
+
+    #[test]
     fn chat_response_and_fenced_json_are_extracted() {
         let response = br#"{"choices":[{"message":{"content":"```json\n{\"items\":[]}\n```"}}]}"#;
         let content = extract_chat_content(response).unwrap();
@@ -990,6 +1047,46 @@ mod tests {
         assert_eq!(parsed.items[1].kind, SmartDraftKind::Plan);
         assert_eq!(parsed.items[2].kind, SmartDraftKind::Task);
         assert_eq!(parsed.items[3].kind, SmartDraftKind::Moment);
+    }
+
+    #[test]
+    fn failed_batch_does_not_leave_earlier_drafts_or_duplicate_them_on_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path().join("force.sqlite3")).unwrap();
+        let tag = store
+            .tags()
+            .unwrap()
+            .into_iter()
+            .find(|tag| tag.kind == TagKind::Focus)
+            .unwrap();
+        let now = local_at(2026, 12, 15, 12, 0);
+        let first = SmartDraft {
+            selected: true,
+            kind: SmartDraftKind::Task,
+            title: "Synthetic task A".into(),
+            activity: tag.name.clone(),
+            tag_id: tag.id,
+            date: NaiveDate::from_ymd_opt(2026, 12, 15).unwrap(),
+            start_minute: 0,
+            end_minute: 0,
+            note: String::new(),
+        };
+        let mut second = SmartDraft {
+            title: "Synthetic task B".into(),
+            tag_id: i64::MAX,
+            ..first.clone()
+        };
+        assert!(save_smart_drafts(&mut store, &[first.clone(), second.clone()], now).is_err());
+        assert!(
+            store.tasks(now).unwrap().is_empty(),
+            "failed batch partially persisted"
+        );
+        second.tag_id = tag.id;
+        assert_eq!(
+            save_smart_drafts(&mut store, &[first, second], now).unwrap(),
+            2
+        );
+        assert_eq!(store.tasks(now).unwrap().len(), 2);
     }
 
     #[test]
