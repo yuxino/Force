@@ -1,8 +1,17 @@
+<p align="center">
+  <a href="https://force.yuxino.cn/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme-cover-en-dark.png">
+      <img src="assets/readme-cover-en.png" width="100%" alt="Force website. Mint writes in a journal by the window.">
+    </picture>
+  </a>
+</p>
+
 # Force
 
-**Plan the day, focus on one thing, and see where your time went.**
+Use Force to schedule work and track time on your calendar. If you forget to start the timer, you can add the time later.
 
-Force is a free, open-source desktop calendar and focus timer. Your calendar, tasks, and time records stay on your device by default; no account is required. This README is in English; the native interface is currently Simplified Chinese.
+Force is free and open source. Your calendar, tasks, and time records stay on your device by default. No account is required. The desktop app is currently available in Simplified Chinese.
 
 [Download](https://github.com/yuxino/Force/releases/latest) · [Website (Chinese)](https://force.yuxino.cn/) · [Release notes](https://github.com/yuxino/Force/releases) · [Issues](https://github.com/yuxino/Force/issues) · [中文](README.md)
 

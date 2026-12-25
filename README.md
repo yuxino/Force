@@ -2,14 +2,16 @@
   <a href="https://force.yuxino.cn/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/readme-cover-dark.png">
-      <img src="assets/readme-cover.png" width="100%" alt="Force 与桌面计时伙伴薄荷。">
+      <img src="assets/readme-cover.png" width="100%" alt="Force 官网。薄荷坐在窗边写手账。">
     </picture>
   </a>
 </p>
 
 # Force
 
-**安排一天，专注一段，回看真实投入。** Force 是免费的开源桌面日历与专注计时工具。无需账号，日历、任务和时间记录默认保存在本机。
+用 Force 在日历上排计划、记工时，忘了开计时也能补记。
+
+Force 免费开源，无需注册。日历、任务和时间记录默认保存在本机。
 
 [下载](https://github.com/yuxino/Force/releases/latest) · [官网](https://force.yuxino.cn/) · [更新说明](https://github.com/yuxino/Force/releases) · [反馈问题](https://github.com/yuxino/Force/issues) · [English](README.en.md)
 
