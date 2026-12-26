@@ -305,3 +305,44 @@ fn rechecking_a_day_restores_all_matching_minutes_and_counts_without_copying_ent
         assert_eq!(store.daily_entries(today).unwrap(), saved);
     }
 }
+
+#[test]
+fn concurrent_habit_upgrade_accepts_completed_intermediate_versions() {
+    let (directory, mut first) = fixture();
+    let mut second = Connection::open(directory.path().join("force.sqlite3")).unwrap();
+    first
+        .connection
+        .execute_batch(
+            "DROP TABLE usage_segments; DROP TABLE usage_settings; DROP TABLE countdowns;
+             DROP TABLE life_check_ins; DROP TABLE life_habits; PRAGMA user_version = 10;",
+        )
+        .unwrap();
+    let version = |db: &Connection| {
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(version(&second), 10);
+
+    // The first opener can advance the schema before the second gets the lock.
+    migrate_v10(&mut first.connection).unwrap();
+    first.create_life_habit("Sample habit").unwrap();
+    let saved = first.life_board().unwrap();
+    let mut check = |current| {
+        migrate_v10(&mut second).unwrap();
+        assert_eq!(version(&second), current);
+    };
+    check(11);
+    crate::countdown::migrate_v11(&mut first.connection).unwrap();
+    check(12);
+    crate::usage::migrate_v12(&mut first.connection).unwrap();
+    check(13);
+    assert_eq!(first.life_board().unwrap(), saved);
+    first
+        .connection
+        .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    assert!(matches!(
+        migrate_v10(&mut second),
+        Err(Error::UnsupportedSchema)
+    ));
+}

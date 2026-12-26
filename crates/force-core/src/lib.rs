@@ -278,7 +278,7 @@ impl Store {
         if (1..13).contains(&version) {
             usage::migrate_v12(&mut connection)?;
         }
-        connection.pragma_update(None, "journal_mode", "WAL")?;
+        enable_wal(&connection, std::thread::sleep)?;
         // WAL + NORMAL is the standard durable pairing: commits skip the second
         // fsync, power loss can drop only the last transaction and never
         // corrupts the database. FULL doubled fsync latency on every write.
@@ -956,6 +956,26 @@ fn calculate_stats(connection: &Connection, start: i64, end: i64, now: i64) -> R
         task_seconds,
         completed_sessions: usize::try_from(completed_sessions).map_err(|_| Error::InvalidData)?,
     })
+}
+
+fn enable_wal(connection: &Connection, mut wait: impl FnMut(Duration)) -> rusqlite::Result<()> {
+    // Two first opens may race to switch journal modes. SQLite can return
+    // BUSY immediately for this lock upgrade, bypassing the busy timeout.
+    // Retry only this pragma, never the schema migration or a user write.
+    let started = std::time::Instant::now();
+    let switch = || connection.pragma_update(None, "journal_mode", "WAL");
+    for millis in [2, 8, 32, 128] {
+        match switch() {
+            Err(error)
+                if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && started.elapsed() < Duration::from_millis(250) =>
+            {
+                wait(Duration::from_millis(millis));
+            }
+            result => return result,
+        }
+    }
+    switch()
 }
 
 fn initialize(connection: &mut Connection) -> Result<()> {
