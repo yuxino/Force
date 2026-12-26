@@ -255,7 +255,7 @@ pub(super) fn migrate_v10(connection: &mut Connection) -> Result<()> {
             load_board(&transaction)?;
             transaction.pragma_update(None, "user_version", 11)?;
         }
-        SCHEMA_VERSION => (),
+        11..=SCHEMA_VERSION => (),
         _ => return Err(Error::UnsupportedSchema),
     }
     transaction.commit()?;
