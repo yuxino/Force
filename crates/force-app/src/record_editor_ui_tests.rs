@@ -729,3 +729,199 @@ fn record_editor_creation_menu_opens_backfill_and_close_keeps_its_draft(cx: &mut
         );
     });
 }
+
+#[gpui::test]
+fn saved_receipt_corrects_only_this_round_across_midnight(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new(cx, 780., 620.);
+    let day = Local::now().date_naive().pred_opt().unwrap();
+    let midnight = day_bounds(day).0;
+    let start = midnight - 300 + 17;
+    let previous = manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        let store = view.store.as_mut().unwrap();
+        let task = store.create_task("Sample", 1, start - 600).unwrap();
+        let first = store.start_task(task.id, start - 600, None).unwrap();
+        let previous = store.finish(first.id, start - 540).unwrap();
+        let second = store.start_task(task.id, start, None).unwrap();
+        store.pause(second.id, start + 600).unwrap();
+        view.record_date = day;
+        view.refresh(cx);
+        view.select_session(second.id, window, cx);
+        previous
+    });
+    settle(&mut manager);
+    manager.click("running-finish");
+    let round = manager.view.read_with(&manager.cx, |view, _| {
+        let record = view.completed.as_ref().unwrap();
+        assert_eq!(record.elapsed_at(view.now), 600);
+        record.clone()
+    });
+    let action = manager.bounds("edit-completed-record");
+    inside(action, manager.bounds("focus-operation"));
+    assert!(action.left() >= manager.bounds("focus-saved-duration").right());
+    manager.click("edit-completed-record");
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert_eq!(view.record_editor.original.as_ref(), Some(&round));
+        assert!(
+            view.record_editor.intervals[0]
+                .end_time
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+    set_stamp(&mut manager, 0, true, start + 420);
+    manager.click("cancel-record-editor");
+    manager.view.update_in(&mut manager.cx, |view, window, _| {
+        assert!(view.focus_handle.is_focused(window));
+        assert_eq!(view.completed.as_ref(), Some(&round));
+        assert_eq!(
+            view.store
+                .as_ref()
+                .unwrap()
+                .record_edit_snapshot(round.id)
+                .unwrap()
+                .session,
+            round
+        );
+    });
+
+    manager.click("edit-completed-record");
+    set_stamp(&mut manager, 0, true, start + 420);
+    manager.click("save-record-editor");
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert!(view.focus_handle.is_focused(window));
+        let saved = view.completed.as_ref().unwrap();
+        assert_eq!(saved.elapsed_at(view.now), 420);
+        assert_eq!(saved.id, round.id);
+        assert_eq!(view.history.as_slice(), std::slice::from_ref(saved));
+        assert!(view.tasks[0].completed_at.is_none());
+        let db = force_core::Store::open(view.data_dir.join("force.sqlite3")).unwrap();
+        assert_eq!(db.record_edit_snapshot(round.id).unwrap().session, *saved);
+        assert_eq!(
+            db.record_edit_snapshot(previous.id).unwrap().session,
+            previous
+        );
+        let csv = db.csv_export(view.now).unwrap();
+        assert!(
+            csv.lines()
+                .any(|line| line.starts_with(&format!("\"{}\",", round.id))
+                    && line.split(',').nth(7) == Some("\"420\""))
+        );
+        view.navigate(Page::Agenda, window, cx);
+        for (date, seconds) in [(day.pred_opt().unwrap(), 60 + 283), (day, 137)] {
+            view.select_agenda_date(date, window, cx);
+            assert_eq!(view.agenda.stats.focus_seconds, seconds);
+            assert!(view.agenda.records.iter().any(|r| r.id == round.id));
+        }
+    });
+}
+
+#[gpui::test]
+fn receipt_correction_fits_long_clock_and_respects_multi_interval_and_rest(
+    cx: &mut TestAppContext,
+) {
+    let mut manager = ManagerHarness::new(cx, 780., 620.);
+    let long =
+        manager.view.update_in(&mut manager.cx, |view, _, cx| {
+            let start = view.now - 125 * 3600;
+            let record = view
+            .store
+            .as_mut()
+            .unwrap()
+            .create_completed_record(
+                "Synthetic long description：一段较长的测试说明，用来检查最小窗口的完整计时回执",
+                1,
+                &[RecordIntervalEdit { start, end: start + 123 * 3600 + 47 }],
+                view.now,
+            )
+            .unwrap();
+            view.refresh(cx);
+            view.completed = Some(record.clone());
+            cx.notify();
+            record
+        });
+    settle(&mut manager);
+    let action = manager.bounds("edit-completed-record");
+    let duration = manager.bounds("focus-saved-duration");
+    assert_eq!(crate::view::clock(long.elapsed_at(i64::MAX)), "123:00:47");
+    inside(action, manager.bounds("focus-operation"));
+    assert!(action.left() >= duration.right());
+    manager.click("edit-completed-record");
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert_eq!(view.record_editor.original.as_ref(), Some(&long));
+        assert!(
+            view.record_editor.intervals[0]
+                .end_time
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+    manager.click("cancel-record-editor");
+
+    let multi = seed(&mut manager, 2);
+    manager.view.update_in(&mut manager.cx, |view, _, cx| {
+        view.completed = Some(multi.clone());
+        cx.notify();
+    });
+    settle(&mut manager);
+    let multi_action = manager.bounds("edit-completed-record");
+    manager.click("edit-completed-record");
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        assert_eq!(view.record_editor.original.as_ref(), Some(&multi));
+        assert_eq!(view.record_editor.intervals.len(), 2);
+        assert!(
+            view.record_editor
+                .description
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+    manager.click("cancel-record-editor");
+
+    manager.view.update_in(&mut manager.cx, |view, _, cx| {
+        let store = view.store.as_mut().unwrap();
+        let rest = store.start_break(4, view.now - 600, 300).unwrap();
+        view.completed = Some(store.finish_exact_target(rest.id, view.now).unwrap());
+        view.refresh(cx);
+        cx.notify();
+    });
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert_eq!(
+            view.completed.as_ref().unwrap().tag_kind,
+            force_core::TagKind::Rest
+        );
+        assert!(!view.record_editor.visible);
+        assert_eq!(view.page, Page::Focus);
+    });
+    // GPUI 0.2.2 retains debug bounds across frames (but clears hitboxes).
+    // Clicking the previous receipt action must not open a rest editor.
+    manager
+        .cx
+        .simulate_click(multi_action.center(), gpui::Modifiers::default());
+    settle(&mut manager);
+    manager
+        .view
+        .read_with(&manager.cx, |view, _| assert!(!view.record_editor.visible));
+
+    let mut rest_manager = ManagerHarness::new(cx, 780., 620.);
+    rest_manager
+        .view
+        .update_in(&mut rest_manager.cx, |view, _, cx| {
+            let store = view.store.as_mut().unwrap();
+            let rest = store.start_break(4, view.now - 600, 300).unwrap();
+            view.completed = Some(store.finish_exact_target(rest.id, view.now).unwrap());
+            cx.notify();
+        });
+    settle(&mut rest_manager);
+    assert!(rest_manager.cx.debug_bounds("focus-completed").is_some());
+    assert!(
+        rest_manager
+            .cx
+            .debug_bounds("edit-completed-record")
+            .is_none()
+    );
+    assert!(rest_manager.cx.debug_bounds("continue-task").is_some());
+}
