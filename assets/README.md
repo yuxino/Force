@@ -26,7 +26,7 @@ swift scripts/generate-icons.swift
 
 | 语言 | 浅色 | 深色 |
 | --- | --- | --- |
-| [中文](../README.md) | [readme-cover.png](readme-cover.png) | [readme-cover-dark.png](readme-cover-dark.png) |
-| [English](../README.en.md) | [readme-cover-en.png](readme-cover-en.png) | [readme-cover-en-dark.png](readme-cover-en-dark.png) |
+| [简体中文](../README.zh-CN.md) | [readme-cover.png](readme-cover.png) | [readme-cover-dark.png](readme-cover-dark.png) |
+| [English](../README.md) | [readme-cover-en.png](readme-cover-en.png) | [readme-cover-en-dark.png](readme-cover-en-dark.png) |
 
 两份 README 都用 `<picture>` 和 `prefers-color-scheme` 选择封面，默认显示浅色版。验收时检查 GitHub 的浅色和深色主题，包括与系统主题不同的组合。
