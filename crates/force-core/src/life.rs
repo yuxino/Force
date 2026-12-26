@@ -338,7 +338,7 @@ impl Store {
 
     /// Toggle a habit day from the weekly pills. Turning a day off detaches its
     /// linked daily entries instead of deleting them; turning it back on reuses
-    /// a matching detached entry before creating a new one, so repeated clicks
+    /// all matching detached entries before creating a new one, so repeated clicks
     /// never duplicate records or discard history.
     pub fn toggle_life_check_in(
         &mut self,
@@ -374,30 +374,23 @@ impl Store {
             transaction.commit()?;
             return Ok(false);
         }
-        let detached: Option<i64> = transaction
-            .query_row(
-                "SELECT entry.id FROM daily_entries entry
-                 WHERE entry.day = ?1 AND entry.content = ?2
-                   AND NOT EXISTS (SELECT 1 FROM life_check_ins WHERE entry_id = entry.id)
-                 ORDER BY entry.id LIMIT 1",
-                params![day.to_string(), original.title],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let entry_id = match detached {
-            Some(id) => id,
-            None => {
-                transaction.execute(
-                    "INSERT INTO daily_entries (day, content, duration_minutes) VALUES (?1, ?2, NULL)",
-                    params![day.to_string(), original.title],
-                )?;
-                transaction.last_insert_rowid()
-            }
-        };
-        transaction.execute(
-            "INSERT INTO life_check_ins (entry_id, item_id) VALUES (?1, ?2)",
-            params![entry_id, original.id],
+        let restored = transaction.execute(
+            "INSERT INTO life_check_ins (item_id, entry_id)
+             SELECT ?1, entry.id FROM daily_entries entry
+             WHERE entry.day = ?2 AND entry.content = ?3
+               AND NOT EXISTS (SELECT 1 FROM life_check_ins WHERE entry_id = entry.id)",
+            params![original.id, day.to_string(), original.title],
         )?;
+        if restored == 0 {
+            transaction.execute(
+                "INSERT INTO daily_entries (day, content, duration_minutes) VALUES (?1, ?2, NULL)",
+                params![day.to_string(), original.title],
+            )?;
+            transaction.execute(
+                "INSERT INTO life_check_ins (entry_id, item_id) VALUES (?1, ?2)",
+                params![transaction.last_insert_rowid(), original.id],
+            )?;
+        }
         transaction.commit()?;
         Ok(true)
     }
