@@ -1200,7 +1200,25 @@ impl ForceView {
                             .text_size(px(16.))
                             .text_color(rgb(INK))
                             .child(clock(session.elapsed_at(self.now))),
-                    ),
+                    )
+                    .when(!rest, |row| {
+                        let id = session.id;
+                        row.child(
+                            button("edit-completed-record")
+                                .debug_selector(|| "edit-completed-record".into())
+                                .custom(crate::view::quiet_variant(cx))
+                                .w(px(112.))
+                                .h(px(32.))
+                                .child(control_label("修正本次记录", MUTED))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(record) = &this.completed
+                                        && record.id == id
+                                    {
+                                        this.edit_record(record.clone(), window, cx);
+                                    }
+                                })),
+                        )
+                    }),
             )
             .child(
                 div()

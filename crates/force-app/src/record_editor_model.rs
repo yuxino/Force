@@ -465,7 +465,14 @@ impl ForceView {
     }
 
     pub(crate) fn focus_record_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.record_editor.activity == 0
+        // A single interval on the saved receipt has one unambiguous end to correct.
+        if self.page == crate::model::Page::Focus
+            && let (Some(receipt), Some(record)) = (&self.completed, &self.record_editor.original)
+            && receipt.id == record.id
+            && let [interval] = self.record_editor.intervals.as_slice()
+        {
+            interval.end_time.read(cx).focus_handle(cx).focus(window);
+        } else if self.record_editor.activity == 0
             && self.tags.iter().any(|tag| tag.kind == TagKind::Focus)
         {
             self.record_editor
