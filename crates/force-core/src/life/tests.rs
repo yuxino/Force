@@ -255,3 +255,53 @@ fn toggling_a_habit_day_relinks_records_without_duplicating_them() {
         Err(Error::Validation("Choose a date on or before today"))
     ));
 }
+
+#[test]
+fn rechecking_a_day_restores_all_matching_minutes_and_counts_without_copying_entries() {
+    let (_directory, mut store) = fixture();
+    let today = NaiveDate::from_ymd_opt(2030, 4, 2).unwrap();
+    let yesterday = today.pred_opt().unwrap();
+    store.create_life_habit("Fixture A").unwrap();
+    for minutes in [Some(12), None, Some(18)] {
+        store
+            .create_daily_entry(today, "Fixture A", minutes, today)
+            .unwrap();
+    }
+    store
+        .create_daily_entry(today, "Fixture B", Some(90), today)
+        .unwrap();
+    store
+        .create_daily_entry(yesterday, "Fixture A", Some(60), today)
+        .unwrap();
+    let saved = store.daily_entries(today).unwrap();
+    let original = store.life_board().unwrap().items.remove(0);
+    assert_eq!(original.check_in_summary(today).minutes, Some(90));
+    assert!(
+        !store
+            .toggle_life_check_in(&original, yesterday, today)
+            .unwrap()
+    );
+
+    for _ in 0..2 {
+        let checked = store.life_board().unwrap().items.remove(0);
+        assert!(!store.toggle_life_check_in(&checked, today, today).unwrap());
+        let unchecked = store.life_board().unwrap().items.remove(0);
+        assert!(unchecked.check_in_days().is_empty());
+        assert!(
+            store
+                .toggle_life_check_in(&unchecked, today, today)
+                .unwrap()
+        );
+        let restored = store.life_board().unwrap().items.remove(0);
+        assert_eq!(
+            restored.check_in_summary(today),
+            CheckInSummary {
+                total_days: 1,
+                streak_days: 1,
+                count: 3,
+                minutes: Some(30),
+            }
+        );
+        assert_eq!(store.daily_entries(today).unwrap(), saved);
+    }
+}
