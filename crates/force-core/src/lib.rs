@@ -493,12 +493,18 @@ impl Store {
         }
         load_sessions(
             &self.connection,
-            "WHERE EXISTS (SELECT 1 FROM intervals i WHERE i.session_id = sessions.id
-                AND i.started_at < MIN(?2, ?3)
-                AND MIN(COALESCE(i.ended_at, ?3), ?2, ?3) > MAX(i.started_at, ?1))
-             OR (started_at >= ?1 AND started_at < ?2 AND started_at <= ?3)
-             OR (finished_at >= ?1 AND finished_at < ?2 AND finished_at <= ?3)
-             ORDER BY COALESCE(finished_at, ?3) DESC, started_at DESC, id DESC",
+            // Select candidate IDs once instead of probing intervals for every
+            // historical session. IN deduplicates the overlap and event paths.
+            "WHERE id IN (
+                SELECT session_id FROM intervals
+                WHERE started_at < MIN(?2, ?3)
+                  AND (ended_at > ?1 OR ended_at IS NULL)
+                  AND MIN(COALESCE(ended_at, ?3), ?2, ?3) > MAX(started_at, ?1)
+                UNION ALL SELECT id FROM sessions
+                WHERE started_at >= ?1 AND started_at < ?2 AND started_at <= ?3
+                UNION ALL SELECT id FROM sessions
+                WHERE finished_at >= ?1 AND finished_at < ?2 AND finished_at <= ?3
+             ) ORDER BY COALESCE(finished_at, ?3) DESC, started_at DESC, id DESC",
             params![start, end, now],
         )
     }

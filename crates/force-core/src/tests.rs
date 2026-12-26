@@ -652,6 +652,49 @@ fn date_records_include_live_sessions_but_not_days_spent_only_paused() {
 }
 
 #[test]
+fn overlap_candidates_preserve_legacy_scan_across_boundary_combinations() {
+    let (_directory, mut store) = database();
+    let completed = store.start("Completed", 1, 10).unwrap();
+    store.pause(completed.id, 20).unwrap();
+    store.resume(completed.id, 30).unwrap();
+    store.finish(completed.id, 50).unwrap();
+    let running = store.start("Running", 3, 20).unwrap();
+    store.pause(running.id, 30).unwrap();
+    store.resume(running.id, 40).unwrap();
+    let paused = store.start("Paused", 4, 15).unwrap();
+    store.pause(paused.id, 25).unwrap();
+    let empty = store.start("Empty", 1, 35).unwrap();
+    store.finish(empty.id, 35).unwrap();
+    let points = [-1, 0, 10, 15, 20, 25, 30, 35, 40, 50, 60];
+    for start in points {
+        for end in points {
+            for now in points {
+                let expected = if end <= start || now < start {
+                    Vec::new()
+                } else {
+                    load_sessions(
+                        &store.connection,
+                        "WHERE EXISTS (SELECT 1 FROM intervals i WHERE i.session_id = sessions.id
+                            AND i.started_at < MIN(?2, ?3)
+                            AND MIN(COALESCE(i.ended_at, ?3), ?2, ?3) > MAX(i.started_at, ?1))
+                         OR (started_at >= ?1 AND started_at < ?2 AND started_at <= ?3)
+                         OR (finished_at >= ?1 AND finished_at < ?2 AND finished_at <= ?3)
+                         ORDER BY COALESCE(finished_at, ?3) DESC, started_at DESC, id DESC",
+                        params![start, end, now],
+                    )
+                    .unwrap()
+                };
+                assert_eq!(
+                    store.sessions_overlapping(start, end, now).unwrap(),
+                    expected,
+                    "start={start}, end={end}, now={now}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn tag_evaluation_color_and_finished_session_snapshots_are_preserved() {
     let (_directory, mut store) = database();
     let tag = store
