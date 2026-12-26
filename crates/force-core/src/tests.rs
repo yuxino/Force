@@ -916,6 +916,58 @@ fn concurrent_v5_upgrade_is_safe() {
     }
 }
 
+fn wal_switch_with_writer() -> (tempfile::TempDir, Connection, Connection) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("force.sqlite3");
+    let mut first = Connection::open(&path).unwrap();
+    initialize(&mut first).unwrap();
+    let second = Connection::open(&path).unwrap();
+    second.busy_timeout(Duration::ZERO).unwrap();
+    first.execute_batch("BEGIN IMMEDIATE").unwrap();
+    (directory, first, second)
+}
+
+#[test]
+fn enabling_wal_recovers_when_another_opener_releases_its_write_lock() {
+    let (directory, first, second) = wal_switch_with_writer();
+
+    // Release the real SQLite lock on the first backoff, without a timing race.
+    let mut waits = 0;
+    enable_wal(&second, |_| {
+        waits += 1;
+        first.execute_batch("COMMIT").unwrap();
+    })
+    .unwrap();
+    assert_eq!(waits, 1);
+    let mode: String = second
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+    let mut reopened = Store::open(directory.path().join("force.sqlite3")).unwrap();
+    assert_eq!(reopened.tags().unwrap().len(), 4);
+    reopened.create_moment("Sample", 100, 100).unwrap();
+    assert_eq!(reopened.moments_between(0, 200).unwrap().len(), 1);
+}
+
+#[test]
+fn enabling_wal_propagates_persistent_contention() {
+    let (directory, first, second) = wal_switch_with_writer();
+
+    let mut delay = Duration::ZERO;
+    let error = enable_wal(&second, |d| {
+        delay += d;
+        assert!(delay <= Duration::from_millis(250));
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy)
+    );
+    first.execute_batch("ROLLBACK").unwrap();
+    let reopened = Store::open(directory.path().join("force.sqlite3")).unwrap();
+    assert_eq!(reopened.tags().unwrap().len(), 4);
+}
+
 #[test]
 fn wal_mode_pairs_with_normal_synchronous_and_commits_survive_reopen() {
     let (directory, mut store) = database();
