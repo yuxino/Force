@@ -1,4 +1,10 @@
-**English** · [简体中文](README.zh-CN.md)
+<div align="center">
+  <a href="docs/brand/product-icon.png"><img src="https://cdn.jsdelivr.net/gh/yuxino/Force@main/docs/brand/product-icon.png" width="96" height="96" alt="Force"></a>
+  <h1>Force</h1>
+  <p>Plan your day, track time and fill in missed hours on one calendar.</p>
+  <p><a href="https://force.yuxino.cn/en.html">Website</a> · <a href="https://github.com/yuxino/Force/releases/latest">Download</a> · <a href="https://github.com/yuxino/Force/releases">Release notes</a> · <a href="https://github.com/yuxino/Force/issues">Issues</a></p>
+  <p><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+</div>
 
 <p align="center">
   <a href="https://force.yuxino.cn/en.html">
@@ -9,13 +15,7 @@
   </a>
 </p>
 
-# Force
-
-Use Force to schedule work and track time on your calendar. If you forget to start the timer, you can add the time later.
-
 Force is free and open source. Your calendar, tasks, and time records stay on your device by default. No account is required. The desktop app is currently available in Simplified Chinese.
-
-[Download](https://github.com/yuxino/Force/releases/latest) · [Website](https://force.yuxino.cn/en.html) · [Release notes](https://github.com/yuxino/Force/releases) · [Issues](https://github.com/yuxino/Force/issues)
 
 <a name="用-force-做什么"></a>
 

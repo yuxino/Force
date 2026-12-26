@@ -1,4 +1,10 @@
-[English](README.md) · **简体中文**
+<div align="center">
+  <a href="docs/brand/product-icon.png"><img src="https://cdn.jsdelivr.net/gh/yuxino/Force@main/docs/brand/product-icon.png" width="96" height="96" alt="Force"></a>
+  <h1>Force</h1>
+  <p>用 Force 在日历上排计划、记工时，忘了开计时也能补记。</p>
+  <p><a href="https://force.yuxino.cn/">官网</a> · <a href="https://github.com/yuxino/Force/releases/latest">下载</a> · <a href="https://github.com/yuxino/Force/releases">更新说明</a> · <a href="https://github.com/yuxino/Force/issues">反馈问题</a></p>
+  <p><a href="README.md">English</a> · <strong>简体中文</strong></p>
+</div>
 
 <p align="center">
   <a href="https://force.yuxino.cn/">
@@ -9,13 +15,7 @@
   </a>
 </p>
 
-# Force
-
-用 Force 在日历上排计划、记工时，忘了开计时也能补记。
-
 Force 免费开源，无需注册。日历、任务和时间记录默认保存在本机。
-
-[下载](https://github.com/yuxino/Force/releases/latest) · [官网](https://force.yuxino.cn/) · [更新说明](https://github.com/yuxino/Force/releases) · [反馈问题](https://github.com/yuxino/Force/issues)
 
 ## 用 Force 做什么
 
