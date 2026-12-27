@@ -537,3 +537,45 @@ fn completion_save_keeps_browsing_position_without_an_agenda_date_move(cx: &mut 
         });
     }
 }
+
+#[gpui::test]
+fn completion_clock_keeps_typed_seconds_and_timer_history(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Agenda);
+    let record = seed(&mut manager);
+    let task = record.task_id.unwrap();
+    manager.view.update_in(&mut manager.cx, |view, window, cx| {
+        view.edit_completion(task, window, cx);
+    });
+    settle(&mut manager);
+    manager.click("completion-editor-time");
+    manager.cx.simulate_keystrokes("secondary-a");
+    manager.cx.simulate_input("12:34:23");
+    settle(&mut manager);
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert_eq!(view.completion_editor.time.read(cx).value(), "12:34:23");
+    });
+    manager.click("completion-time-picker");
+    manager.click("time-picker-confirm");
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert_eq!(view.completion_editor.time.read(cx).value(), "12:34:23");
+    });
+    manager.click("save-completion-editor");
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert!(!view.completion_editor.visible);
+        let store = view.store.as_ref().unwrap();
+        let saved = store.completed_task_edit_snapshot(task).unwrap();
+        let completed = saved.task.completed_at.unwrap();
+        assert_eq!(
+            chrono::DateTime::from_timestamp(completed, 0)
+                .unwrap()
+                .with_timezone(&Local)
+                .format("%H:%M:%S")
+                .to_string(),
+            "12:34:23"
+        );
+        assert_eq!(
+            store.record_edit_snapshot(record.id).unwrap().session,
+            record
+        );
+    });
+}

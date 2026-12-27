@@ -190,8 +190,8 @@ impl ForceView {
                                                     let target =
                                                         this.completion_editor.time.clone();
                                                     this.time_picker.update(cx, |picker, cx| {
-                                                        picker.open_for(
-                                                            target, "完成", false, window, cx,
+                                                        picker.open_with_seconds(
+                                                            target, "完成", window, cx,
                                                         )
                                                     });
                                                 })),

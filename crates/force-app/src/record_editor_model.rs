@@ -790,7 +790,7 @@ fn parse_point(
     }
     let time = NaiveTime::parse_from_str(fields.time.trim(), "%H:%M")
         .or_else(|_| NaiveTime::parse_from_str(fields.time.trim(), "%H:%M:%S"))
-        .map_err(|_| "时间格式为 HH:MM。")?;
+        .map_err(|_| "时间格式为 HH:MM 或 HH:MM:SS。")?;
     Local
         .from_local_datetime(&NaiveDateTime::new(date, time))
         .single()

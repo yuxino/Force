@@ -318,7 +318,7 @@ impl ForceView {
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.time_picker.update(cx, |picker, cx| {
-                                        picker.open_for(target.clone(), label, false, window, cx)
+                                        picker.open_with_seconds(target.clone(), label, window, cx)
                                     });
                                 },
                             )),
