@@ -925,3 +925,66 @@ fn receipt_correction_fits_long_clock_and_respects_multi_interval_and_rest(
     );
     assert!(rest_manager.cx.debug_bounds("continue-task").is_some());
 }
+
+#[gpui::test]
+fn record_editor_clock_preserves_typed_seconds_during_receipt_correction(cx: &mut TestAppContext) {
+    let mut manager = ManagerHarness::new(cx, 780., 620.);
+    let record = seed(&mut manager, 1);
+    let stamp = |seconds| {
+        Local
+            .timestamp_opt(record.started_at + seconds, 0)
+            .single()
+            .unwrap()
+            .format("%H:%M:%S")
+            .to_string()
+    };
+    let seven = stamp(420);
+    let six = stamp(360);
+    manager.view.update_in(&mut manager.cx, |view, _, cx| {
+        view.completed = Some(record.clone());
+        cx.notify();
+    });
+    settle(&mut manager);
+    manager.click("edit-completed-record");
+    manager.cx.simulate_keystrokes("secondary-a");
+    manager.cx.simulate_input(&seven);
+    settle(&mut manager);
+    let end_time = |manager: &ManagerHarness| {
+        manager.view.read_with(&manager.cx, |view, cx| {
+            view.record_editor.intervals[0]
+                .end_time
+                .read(cx)
+                .value()
+                .to_string()
+        })
+    };
+    assert_eq!(end_time(&manager), seven);
+    manager.click("record-editor-end-picker-0");
+    manager.click("time-picker-confirm");
+    assert_eq!(end_time(&manager), seven);
+    manager.click("record-editor-end-picker-0");
+    manager.click("time-picker-minute");
+    manager.cx.simulate_keystrokes("left");
+    manager.click("time-picker-confirm");
+    assert_eq!(end_time(&manager), six);
+    // A second picker opened on a minute-only field must not inherit seconds.
+    manager.click("record-editor-start-picker-0");
+    manager.click("time-picker-confirm");
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert_eq!(
+            view.record_editor.intervals[0]
+                .start_time
+                .read(cx)
+                .value()
+                .len(),
+            5
+        );
+    });
+    manager.click("save-record-editor");
+    manager.view.read_with(&manager.cx, |view, _| {
+        let saved = view.completed.as_ref().unwrap();
+        assert_eq!(saved.id, record.id);
+        assert_eq!(saved.elapsed_at(view.now), 360);
+        assert_eq!(view.record_stats.focus_seconds, 360);
+    });
+}

@@ -1,5 +1,5 @@
 //! A small local-draft clock. The target input changes only on confirmation.
-use chrono::{Local, Timelike};
+use chrono::{Local, NaiveTime, Timelike};
 use gpui::{prelude::*, *};
 use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
@@ -39,6 +39,7 @@ impl DialPart {
 pub(crate) struct TimePicker {
     target: Option<Entity<InputState>>,
     original: String,
+    precise_time: Option<NaiveTime>,
     title: &'static str,
     minute_of_day: u16,
     allow_midnight_end: bool,
@@ -62,6 +63,7 @@ impl TimePicker {
         Self {
             target: None,
             original: String::new(),
+            precise_time: None,
             title: "时刻",
             minute_of_day: 0,
             allow_midnight_end: false,
@@ -85,6 +87,7 @@ impl TimePicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.precise_time = None;
         self.original = input.read(cx).value().to_string();
         self.minute_of_day = parse_time(&self.original, allow_midnight_end).unwrap_or_else(|| {
             let now = Local::now();
@@ -102,6 +105,22 @@ impl TimePicker {
         self.last_tick = None;
         self.focus.focus(window);
         cx.notify();
+    }
+
+    // Record and completion corrections accept HH:MM:SS. The dial edits hours and
+    // minutes, so retain the entered seconds without changing other forms.
+    pub(crate) fn open_with_seconds(
+        &mut self,
+        input: Entity<InputState>,
+        title: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_for(input, title, false, window, cx);
+        if let Ok(time) = NaiveTime::parse_from_str(self.original.trim(), "%H:%M:%S") {
+            self.minute_of_day = (time.hour() * 60 + time.minute()) as u16;
+            self.precise_time = Some(time);
+        }
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -127,11 +146,14 @@ impl TimePicker {
         };
         // A changed/hidden parent draft must never receive an old picker result.
         if target.read(cx).value().as_ref() == self.original {
-            let value = format!(
+            let mut value = format!(
                 "{:02}:{:02}",
                 self.minute_of_day / 60,
                 self.minute_of_day % 60
             );
+            if let Some(time) = self.precise_time {
+                value.push_str(&time.format(":%S").to_string());
+            }
             target.update(cx, |input, cx| input.set_value(value, window, cx));
         }
         self.dismiss(window, cx);
