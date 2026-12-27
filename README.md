@@ -1,5 +1,5 @@
 <div align="center">
-  <a href="docs/brand/product-icon.png"><img src="https://cdn.jsdelivr.net/gh/yuxino/Force@main/docs/brand/product-icon.png" width="96" height="96" alt="Force"></a>
+  <a href="docs/brand/product-icon.png"><img src="https://cdn.jsdelivr.net/gh/yuxino/Force@ed2e29543210a500104f0be2ea46e9aea3bba51e/docs/brand/product-icon.png" width="96" alt="Force"></a>
   <h1>Force</h1>
   <p>Plan your day, track time and fill in missed hours on one calendar.</p>
   <p><a href="https://force.yuxino.cn/en.html">Website</a> · <a href="https://github.com/yuxino/Force/releases/latest">Download</a> · <a href="https://github.com/yuxino/Force/releases">Release notes</a> · <a href="https://github.com/yuxino/Force/issues">Issues</a></p>
