@@ -509,6 +509,21 @@ impl Store {
         )
     }
 
+    /// Searches sessions across all dates by title or tag name, newest first.
+    /// Not bounded by the recent-history limit; LIKE wildcards are literal.
+    pub fn search_sessions(&self, query: &str, now: i64) -> Result<Vec<Session>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        load_sessions(
+            &self.connection,
+            r"WHERE LOWER(title) LIKE LOWER(?1) ESCAPE '\' OR LOWER(tag_name) LIKE LOWER(?1) ESCAPE '\'
+              ORDER BY COALESCE(finished_at, ?2) DESC, started_at DESC, id DESC",
+            params![like_contains_pattern(query), now],
+        )
+    }
+
     pub fn start(&mut self, title: &str, tag_id: i64, now: i64) -> Result<Session> {
         self.start_with_target(title, tag_id, now, None)
     }
@@ -1127,6 +1142,19 @@ fn valid_color(color: Option<&str>) -> Result<Option<String>> {
             Ok(value.to_ascii_uppercase())
         })
         .transpose()
+}
+
+pub(crate) fn like_contains_pattern(query: &str) -> String {
+    let mut pattern = String::with_capacity(query.len() + 2);
+    pattern.push('%');
+    for character in query.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    pattern
 }
 
 fn load_sessions(

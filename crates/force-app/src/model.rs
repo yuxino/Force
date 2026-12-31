@@ -83,6 +83,9 @@ pub(crate) struct ForceView {
     pub(crate) countdown_items: Vec<Countdown>,
     pub(crate) record_moments: Vec<force_core::Moment>,
     pub(crate) record_daily_entries: Vec<force_core::DailyEntry>,
+    pub(crate) search_history: Vec<Session>,
+    pub(crate) search_daily_entries: Vec<force_core::DailyEntry>,
+    pub(crate) search_moments: Vec<force_core::Moment>,
     pub(crate) store: Option<Store>,
     pub(crate) data_dir: PathBuf,
     pub(crate) storage_failed: bool,
@@ -166,8 +169,8 @@ impl ForceView {
         let duration_input = cx.new(|cx| InputState::new(window, cx));
         let record_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::view::key_hint(
-                "搜索当天记录  ⌘F",
-                "搜索当天记录  Ctrl F",
+                "搜索全部记录  ⌘F",
+                "搜索全部记录  Ctrl F",
             ))
         });
         let tag_picker = cx.new(TagPicker::new);
@@ -289,6 +292,7 @@ impl ForceView {
                 if matches!(event, InputEvent::Change) {
                     this.record_details = None;
                     this.panel_scroll[1].set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+                    this.refresh_record_search(cx);
                     cx.notify();
                 }
             });
@@ -344,6 +348,9 @@ impl ForceView {
             countdown_items: Vec::new(),
             record_moments: Vec::new(),
             record_daily_entries: Vec::new(),
+            search_history: Vec::new(),
+            search_daily_entries: Vec::new(),
+            search_moments: Vec::new(),
             store: None,
             data_dir,
             analysis: Default::default(),
@@ -723,6 +730,8 @@ impl ForceView {
                 self.history = history;
                 self.record_moments = record_moments;
                 self.record_daily_entries = record_daily_entries;
+                self.storage_failed = false;
+                self.refresh_record_search(cx);
                 if self.editing_duration.is_some_and(|id| {
                     self.preparing
                         || self.selected_session != Some(id)
@@ -730,21 +739,24 @@ impl ForceView {
                 }) {
                     self.editing_duration = None;
                 }
-                if self
-                    .record_details
-                    .is_some_and(|id| !self.history.iter().any(|record| record.id == id))
-                {
+                if self.record_details.is_some_and(|id| {
+                    !self.history.iter().any(|record| record.id == id)
+                        && !self.search_history.iter().any(|record| record.id == id)
+                }) {
                     self.record_details = None;
                 }
                 self.record_selected_ids.retain(|id| {
                     self.history
                         .iter()
                         .any(|record| record.id == *id && record.finished_at.is_some())
+                        || self
+                            .search_history
+                            .iter()
+                            .any(|record| record.id == *id && record.finished_at.is_some())
                 });
                 self.goal = goal;
                 self.today = today;
                 self.record_stats = record_stats;
-                self.storage_failed = false;
                 // Activity selection is explicit. A removed activity keeps its
                 // identity so a draft can request reselection without silently
                 // moving the task to the first available activity.
@@ -802,6 +814,43 @@ impl ForceView {
             Err(_) => {
                 self.storage_failed = true;
                 self.notify("更新本地数据失败。已有内容已保留，请重试。", cx);
+            }
+        }
+    }
+
+    pub(crate) fn refresh_record_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.record_search.read(cx).value().trim().to_owned();
+        if query.is_empty() || self.storage_failed {
+            self.search_history.clear();
+            self.search_daily_entries.clear();
+            self.search_moments.clear();
+            return;
+        }
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let now = self.now;
+        let result = store
+            .search_sessions(&query, now)
+            .and_then(|sessions| {
+                store
+                    .search_daily_entries(&query)
+                    .map(|entries| (sessions, entries))
+            })
+            .and_then(|(sessions, entries)| {
+                store
+                    .search_moments(&query)
+                    .map(|moments| (sessions, entries, moments))
+            });
+        match result {
+            Ok((sessions, entries, moments)) => {
+                self.search_history = sessions;
+                self.search_daily_entries = entries;
+                self.search_moments = moments;
+            }
+            Err(_) => {
+                self.storage_failed = true;
+                self.notify("搜索本地记录失败。已有内容已保留，请重试。", cx);
             }
         }
     }

@@ -3899,6 +3899,111 @@ fn headless_ui_empty_record_search_clears_and_returns_keyboard_focus(cx: &mut Te
     });
 }
 
+#[gpui::test]
+fn headless_ui_record_search_spans_all_dates_and_clears_back_to_selected_day(
+    cx: &mut TestAppContext,
+) {
+    let mut manager = ManagerHarness::new_on_page(cx, 1040., 780., Page::Records);
+    let today = Local::now().date_naive();
+    let old_day = today.checked_sub_days(chrono::Days::new(12)).unwrap();
+    let mid_day = today.checked_sub_days(chrono::Days::new(4)).unwrap();
+    let now = Local::now().timestamp();
+    let (old_match_id, today_other_id, entry_id, moment_id) =
+        manager.view.update_in(&mut manager.cx, |view, window, cx| {
+            let store = view.store.as_mut().unwrap();
+            let old_start = day_bounds(old_day).0 + 3600;
+            let old_match = store.start("Needle archive session", 1, old_start).unwrap();
+            store.finish(old_match.id, old_start + 600).unwrap();
+            let today_other = store.start("Unrelated today record", 1, now - 900).unwrap();
+            store.finish(today_other.id, now - 600).unwrap();
+            store
+                .create_daily_entry(old_day, "Needle daily archive", Some(15), today)
+                .unwrap();
+            let entry_id = store.daily_entries(old_day).unwrap()[0].id;
+            store
+                .create_daily_entry(mid_day, "Another daily note", None, today)
+                .unwrap();
+            let moment = store
+                .create_moment("Needle moment archive", day_bounds(mid_day).0 + 7200, now)
+                .unwrap();
+            store
+                .create_moment("Plain today moment", now - 120, now)
+                .unwrap();
+            view.record_search
+                .update(cx, |input, cx| input.set_value("needle", window, cx));
+            view.refresh(cx);
+            (old_match.id, today_other.id, entry_id, moment.id)
+        });
+
+    manager.cx.update(|window, _| window.refresh());
+    manager.cx.run_until_parked();
+
+    assert!(
+        manager
+            .cx
+            .debug_bounds(Box::leak(
+                format!("record-row-{old_match_id}").into_boxed_str()
+            ))
+            .is_some()
+    );
+    assert!(
+        manager
+            .cx
+            .debug_bounds(Box::leak(
+                format!("record-daily-entry-{entry_id}").into_boxed_str()
+            ))
+            .is_some()
+    );
+    assert!(
+        manager
+            .cx
+            .debug_bounds(Box::leak(
+                format!("moment-row-{moment_id}").into_boxed_str()
+            ))
+            .is_some()
+    );
+    assert!(
+        manager
+            .cx
+            .debug_bounds(Box::leak(
+                format!("record-row-{today_other_id}").into_boxed_str()
+            ))
+            .is_none()
+    );
+    manager.view.read_with(&manager.cx, |view, _| {
+        assert_eq!(view.record_date, today);
+        assert_eq!(view.history.len(), 1);
+        assert_eq!(view.search_history.len(), 1);
+        assert_eq!(view.record_stats.focus_seconds, 300);
+    });
+
+    manager.click(Box::leak(
+        format!("record-details-{old_match_id}").into_boxed_str(),
+    ));
+    manager.view.update_in(&mut manager.cx, |view, _, cx| {
+        view.refresh(cx);
+        assert_eq!(view.record_details, Some(old_match_id));
+    });
+
+    manager.click("clear-record-search");
+    manager.cx.update(|window, _| window.refresh());
+    manager.cx.run_until_parked();
+    manager.view.read_with(&manager.cx, |view, cx| {
+        assert!(view.record_search.read(cx).value().is_empty());
+        assert!(view.search_history.is_empty());
+        assert!(view.search_moments.is_empty());
+        assert!(view.search_daily_entries.is_empty());
+    });
+    assert!(
+        manager
+            .cx
+            .debug_bounds(Box::leak(
+                format!("record-row-{today_other_id}").into_boxed_str()
+            ))
+            .is_some()
+    );
+}
+
 fn add_tag_scroll_fixture(manager: &mut ManagerHarness) {
     manager.view.update(&mut manager.cx, |view, cx| {
         for ix in view.tags.len()..13 {

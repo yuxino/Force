@@ -57,6 +57,35 @@ impl Store {
         rows.map(|row| Ok(row?)).collect()
     }
 
+    /// Searches entries across all dates by content, newest date first.
+    pub fn search_daily_entries(&self, query: &str) -> Result<Vec<DailyEntry>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(
+            r"SELECT id, day, content, duration_minutes FROM daily_entries WHERE LOWER(content) LIKE LOWER(?1) ESCAPE '\' ORDER BY day DESC, id DESC",
+        )?;
+        let rows = statement.query_map([like_contains_pattern(query)], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<u16>>(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (id, day, content, duration_minutes) = row?;
+            Ok(DailyEntry {
+                id,
+                day: NaiveDate::parse_from_str(&day, "%Y-%m-%d").map_err(|_| Error::InvalidData)?,
+                content,
+                duration_minutes,
+            })
+        })
+        .collect()
+    }
+
     pub fn create_daily_entry(
         &mut self,
         day: NaiveDate,
@@ -204,5 +233,30 @@ mod tests {
         assert!(reopened.daily_entries(day).unwrap().is_empty());
         assert!(reopened.moments_between(0, i64::MAX).unwrap().is_empty());
         assert_eq!(reopened.stats(0, 10_000, 10_000).unwrap().focus_seconds, 0);
+    }
+
+    #[test]
+    fn search_daily_entries_spans_dates_and_escapes_wildcards() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().join("force.sqlite3")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+        let older_day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        store
+            .create_daily_entry(older_day, "旧日 50% 复盘", Some(20), today)
+            .unwrap();
+        store
+            .create_daily_entry(today, "今日复盘 50%", None, today)
+            .unwrap();
+        store
+            .create_daily_entry(older_day, "另一条", None, today)
+            .unwrap();
+
+        let found = store.search_daily_entries("复盘").unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].day, today);
+        assert_eq!(found[1].day, older_day);
+        assert_eq!(store.search_daily_entries("50%").unwrap().len(), 2);
+        assert_eq!(store.search_daily_entries("%").unwrap().len(), 2);
+        assert!(store.search_daily_entries("  ").unwrap().is_empty());
     }
 }

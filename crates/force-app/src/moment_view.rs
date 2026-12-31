@@ -269,12 +269,25 @@ impl ForceView {
     }
 
     pub(crate) fn moment_row(&self, moment: &Moment, cx: &mut Context<Self>) -> Div {
+        self.moment_row_with_date(moment, false, cx)
+    }
+
+    pub(crate) fn moment_row_with_date(
+        &self,
+        moment: &Moment,
+        show_date: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let edit = moment.clone();
         let id = moment.id;
         let time = Local
             .timestamp_opt(moment.occurred_at, 0)
             .single()
-            .map(|stamp| stamp.format("%H:%M").to_string())
+            .map(|stamp| {
+                stamp
+                    .format(if show_date { "%Y/%m/%d %H:%M" } else { "%H:%M" })
+                    .to_string()
+            })
             .unwrap_or_default();
         div()
             .debug_selector(move || format!("moment-row-{id}"))

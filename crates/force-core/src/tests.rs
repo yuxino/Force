@@ -1050,3 +1050,37 @@ fn batch_delete_completed_sessions_and_plans_protects_running_and_planned_tasks(
     assert_eq!(store.delete_plans(&[plan.id]).unwrap(), 1);
     assert!(store.plans_for_day(day).unwrap().is_empty());
 }
+
+#[test]
+fn search_sessions_reaches_older_than_recent_limit_and_escapes_wildcards() {
+    let (_directory, mut store) = database();
+    let tag = store.create_tag("Reading Club", TagKind::Focus).unwrap();
+    let oldest = store.start("Needle from long ago", tag.id, 10).unwrap();
+    store.finish(oldest.id, 20).unwrap();
+    let percent = store.start("100% done", 1, 30).unwrap();
+    let percent = store.finish(percent.id, 40).unwrap();
+    for index in 0..HISTORY_LIMIT as i64 + 5 {
+        let filler = store
+            .start(&format!("Filler {index}"), 1, 1_000 + index * 10)
+            .unwrap();
+        store.finish(filler.id, 1_005 + index * 10).unwrap();
+    }
+    let latest = store.start("Club evening", tag.id, 20_000).unwrap();
+    store.finish(latest.id, 20_100).unwrap();
+
+    assert!(!store.sessions().unwrap().iter().any(|s| s.id == oldest.id));
+    let found = store.search_sessions("NEEDLE", 30_000).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, oldest.id);
+    assert_eq!(found[0].intervals.len(), 1);
+    let by_tag: Vec<_> = store
+        .search_sessions("reading club", 30_000)
+        .unwrap()
+        .into_iter()
+        .map(|session| session.id)
+        .collect();
+    assert_eq!(by_tag, vec![latest.id, oldest.id]);
+    assert_eq!(store.search_sessions("100%", 30_000).unwrap().len(), 1);
+    assert_eq!(store.search_sessions("%", 30_000).unwrap(), vec![percent]);
+    assert!(store.search_sessions("  ", 30_000).unwrap().is_empty());
+}

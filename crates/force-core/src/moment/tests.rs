@@ -240,3 +240,20 @@ fn concurrent_open(path: std::path::PathBuf) {
     assert_eq!(store.moments_between(0, 200).unwrap().len(), 2);
     assert_eq!(store.tags().unwrap().len(), 4);
 }
+
+#[test]
+fn search_moments_spans_dates_skips_deleted_and_escapes_wildcards() {
+    let (_directory, mut store) = database();
+    let older = store.create_moment("older Noodle note", 100, 110).unwrap();
+    let newer = store.create_moment("Newest noodle note", 500, 510).unwrap();
+    let percent = store.create_moment("100% noodle", 600, 610).unwrap();
+    let deleted = store.create_moment("noodle deleted", 700, 710).unwrap();
+    store.delete_moment(deleted.id).unwrap();
+
+    assert_eq!(
+        store.search_moments("noodle").unwrap(),
+        vec![percent.clone(), newer, older]
+    );
+    assert!(store.search_moments("").unwrap().is_empty());
+    assert_eq!(store.search_moments("%").unwrap()[0].id, percent.id);
+}

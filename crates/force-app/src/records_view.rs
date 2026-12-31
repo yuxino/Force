@@ -1,4 +1,4 @@
-use chrono::{Days, Local};
+use chrono::{Days, Local, TimeZone};
 use force_core::{Session, TagClass, TagKind};
 use gpui::{prelude::*, *};
 use gpui_component::{Icon, IconName, button::ButtonVariants, tooltip::Tooltip};
@@ -131,6 +131,7 @@ impl ForceView {
             input.set_value("", window, cx);
             input.focus(window, cx);
         });
+        self.refresh_record_search(cx);
     }
 
     pub(crate) fn records_panel(
@@ -139,8 +140,17 @@ impl ForceView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let query = self.record_search.read(cx).value().trim().to_lowercase();
-        let records: Vec<_> = self
-            .history
+        let searching = !query.is_empty();
+        let history_source: &[Session] = if searching {
+            &self.search_history
+        } else {
+            &self.history
+        };
+        let filterable_sessions: Vec<(i64, TagClass)> = history_source
+            .iter()
+            .map(|session| (session.id, session.tag_class))
+            .collect();
+        let records: Vec<_> = history_source
             .iter()
             .filter(|session| {
                 self.record_class_filter
@@ -150,18 +160,25 @@ impl ForceView {
                         || session.tag_name.to_lowercase().contains(&query))
             })
             .collect();
-        let entries: Vec<_> = self
-            .record_daily_entries
+        let daily_source: &[force_core::DailyEntry] = if searching {
+            &self.search_daily_entries
+        } else {
+            &self.record_daily_entries
+        };
+        let entries: Vec<_> = daily_source
             .iter()
             .filter(|entry| query.is_empty() || entry.content.to_lowercase().contains(&query))
             .collect();
-        let moments: Vec<_> = self
-            .record_moments
+        let moment_source: &[force_core::Moment] = if searching {
+            &self.search_moments
+        } else {
+            &self.record_moments
+        };
+        let moments: Vec<_> = moment_source
             .iter()
             .filter(|moment| query.is_empty() || moment.content.to_lowercase().contains(&query))
             .collect();
         let total = records.len() + entries.len() + moments.len();
-        let searching = !query.is_empty();
         let summary = if searching && !self.record_batch_mode {
             format!("找到 {total} 条记录")
         } else if searching || self.record_class_filter.is_some() {
@@ -169,7 +186,7 @@ impl ForceView {
         } else {
             format!("{} 条计时记录", records.len())
         };
-        // Every row clips the same day; resolve the timezone bounds once.
+        // Day rows clip the selected day; global search rows use their own day.
         let bounds = day_bounds(self.record_date);
         let deletable_ids: Vec<i64> = records
             .iter()
@@ -359,6 +376,7 @@ impl ForceView {
                             (Some(TagClass::Legacy), "未分类", "legacy"),
                         ].into_iter().enumerate().map(|(index, (class, label, key))| {
                             let selected = self.record_class_filter == class;
+                            let filterable_sessions = filterable_sessions.clone();
                             choice_button(("record-class-filter", index as u64), selected, SURFACE, cx)
                                 .debug_selector(move || format!("record-filter-{key}"))
                                 .h(px(32.)).px(px(10.))
@@ -366,9 +384,9 @@ impl ForceView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.record_class_filter = class;
                                     if this.record_details.is_some_and(|id| {
-                                        !this.history.iter().any(|session| {
-                                            session.id == id
-                                                && class.is_none_or(|class| session.tag_class == class)
+                                        !filterable_sessions.iter().any(|(session_id, session_class)| {
+                                            *session_id == id
+                                                && class.is_none_or(|class| *session_class == class)
                                         })
                                     }) {
                                         this.record_details = None;
@@ -376,7 +394,7 @@ impl ForceView {
                                     cx.notify();
                                 }))
                         })))
-                    .children(records.iter().map(|session| self.record_row(session, bounds, cx)))
+                    .children(records.iter().map(|session| self.record_row(session, bounds, searching, cx)))
                     .when(records.is_empty() && (!searching || total == 0 || self.record_batch_mode), |body| body.child(
                         div().debug_selector(|| "record-empty-state".into()).py(px(32.))
                             .flex().items_center().gap(px(12.))
@@ -419,14 +437,15 @@ impl ForceView {
                                 )
                             }),
                     ))
-                    .when(!entries.is_empty(), |body| body.child(self.record_daily_section(entries, cx)))
-                    .when(!moments.is_empty(), |body| body.child(self.record_moment_section(moments, cx))),
+                    .when(!entries.is_empty(), |body| body.child(self.record_daily_section(entries, searching, cx)))
+                    .when(!moments.is_empty(), |body| body.child(self.record_moment_section(moments, searching, cx))),
             )
     }
 
     fn record_daily_section(
         &self,
         entries: Vec<&force_core::DailyEntry>,
+        show_date: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         div()
@@ -447,6 +466,15 @@ impl ForceView {
                     .gap(px(12.))
                     .border_b_1()
                     .border_color(rgb(LINE))
+                    .when(show_date, |row| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .text_color(rgb(MUTED))
+                                .child(entry.day.format("%Y/%m/%d").to_string()),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -478,6 +506,7 @@ impl ForceView {
     fn record_moment_section(
         &self,
         moments: Vec<&force_core::Moment>,
+        show_date: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         div()
@@ -507,11 +536,17 @@ impl ForceView {
             .children(
                 moments
                     .into_iter()
-                    .map(|moment| self.moment_row(moment, cx)),
+                    .map(|moment| self.moment_row_with_date(moment, show_date, cx)),
             )
     }
 
-    fn record_row(&self, session: &Session, bounds: (i64, i64), cx: &mut Context<Self>) -> Div {
+    fn record_row(
+        &self,
+        session: &Session,
+        bounds: (i64, i64),
+        show_date: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = session.id;
         let editable_record = session.clone();
         let filter_key = self
@@ -519,14 +554,24 @@ impl ForceView {
             .map_or("all", crate::settings_view::tag_class_key);
         let expanded = self.record_details == Some(id);
         let help_title = session.title.clone();
-        let (start, end) = bounds;
+        let (start, end) = if show_date {
+            Local
+                .timestamp_opt(session.started_at, 0)
+                .single()
+                .map_or(bounds, |stamp| day_bounds(stamp.date_naive()))
+        } else {
+            bounds
+        };
         let day_seconds = session.elapsed_between(start, end, self.now);
         let total_seconds = session.elapsed_at(self.now);
-        let metadata = if expanded || session.title == session.tag_name {
+        let mut metadata = if expanded || session.title == session.tag_name {
             session_times(session)
         } else {
             format!("{} · {}", session_times(session), session.tag_name)
         };
+        if show_date && let Some(stamp) = Local.timestamp_opt(session.started_at, 0).single() {
+            metadata = format!("{} · {metadata}", stamp.format("%Y/%m/%d"));
+        }
         let status = match (
             session.tag_kind,
             session.finished_at.is_some(),
@@ -756,9 +801,13 @@ impl ForceView {
                                     .font(timer_font(cx))
                                     .text_size(px(14.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(format!("当日 {}", clock(day_seconds))),
+                                    .child(if show_date {
+                                        clock(total_seconds)
+                                    } else {
+                                        format!("当日 {}", clock(day_seconds))
+                                    }),
                             )
-                            .when(day_seconds != total_seconds, |body| {
+                            .when(!show_date && day_seconds != total_seconds, |body| {
                                 body.child(
                                     div()
                                         .w_full()

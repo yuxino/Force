@@ -106,6 +106,21 @@ impl Store {
             .map(|row| validate_stored_moment(row?))
             .collect()
     }
+
+    /// Searches visible notes across all dates, newest first, without a cap.
+    pub fn search_moments(&self, query: &str) -> Result<Vec<Moment>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(&format!(
+            r"{SELECT_MOMENT} WHERE deleted = 0 AND LOWER(content) LIKE LOWER(?1) ESCAPE '\' ORDER BY occurred_at DESC, id DESC"
+        ))?;
+        statement
+            .query_map(params![like_contains_pattern(query)], read_moment)?
+            .map(|row| validate_stored_moment(row?))
+            .collect()
+    }
 }
 
 pub(super) fn create_moment_in_transaction(
