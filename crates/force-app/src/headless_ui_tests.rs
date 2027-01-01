@@ -51,7 +51,15 @@ impl ManagerHarness {
                         ..Default::default()
                     },
                     |window, cx| {
-                        let force = cx.new(|cx| ForceView::new(data_dir, window, cx));
+                        // GPUI draws before open_window returns. Start on the requested page
+                        // instead of drawing the calendar and resizing to the same bounds.
+                        assert_eq!(window.viewport_size(), size(px(width), px(height)));
+                        let force = cx.new(|cx| {
+                            let mut force = ForceView::new(data_dir, window, cx);
+                            force.page = page;
+                            force.show_manager(window, cx);
+                            force
+                        });
                         view = Some(force.clone());
                         cx.new(|cx| Root::new(force, window, cx))
                     },
@@ -59,13 +67,7 @@ impl ManagerHarness {
                 .unwrap();
             (handle, view.unwrap())
         });
-        let mut visual = VisualTestContext::from_window(*handle, cx);
-        visual.simulate_resize(size(px(width), px(height)));
-        view.update_in(&mut visual, |view, window, cx| {
-            view.page = page;
-            view.show_manager(window, cx)
-        });
-        visual.update(|window, _| window.refresh());
+        let visual = VisualTestContext::from_window(*handle, cx);
         visual.run_until_parked();
         Self {
             _directory: directory,
